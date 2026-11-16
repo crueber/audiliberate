@@ -1,0 +1,38 @@
+# Secrets — never commit these
+.audible/
+.authcode
+/audible
+
+# Large vendored/build trees pulled from the NAS
+mp4v2/
+AAXtoMP3/
+audible_extracted/
+
+# Build output
+bin/
+dist/
+desktop/bin/
+desktop/frontend/node_modules/
+desktop/frontend/dist/
+desktop/frontend/bindings/
+
+# Databases
+*.db
+*.db-wal
+*.db-shm
+
+# Media
+*.aax
+*.aaxc
+*.m4b
+*.m4a
+*.mp3
+*.jpg
+
+# Editor / runtime scratch
+.vscode/
+.latestpull*
+*.log
+
+# OS noise
+.DS_Store

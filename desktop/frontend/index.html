@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8"/>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover"/>
+    <link rel="stylesheet" href="/style.css"/>
+    <title>Audiliberate</title>
+</head>
+<body>
+<section id="welcome" class="welcome" hidden>
+    <div class="welcome-panel">
+        <div class="brand welcome-brand">
+            <svg class="brand-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/>
+                <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2Z"/>
+                <path d="M9 7h7M9 11h5"/>
+            </svg>
+            <span>Audiliberate</span>
+        </div>
+
+        <h1 class="welcome-title" id="welcome-title">Your Audible library, one tidy M4B per book.</h1>
+        <p class="welcome-lede">
+            Sign in once. Audiliberate downloads the books you already own, decrypts them, keeps the
+            chapters and cover, and writes a single tagged <span class="mono">.m4b</span> per book to
+            <span class="mono" id="welcome-library">~/Audiobooks</span>.
+        </p>
+
+        <p class="notice" id="welcome-notice" hidden></p>
+
+        <div class="welcome-step" id="welcome-step-start">
+            <label class="field welcome-store">
+                <span>Audible store</span>
+                <select class="input" id="welcome-marketplace">
+                    <option value="us">United States</option>
+                    <option value="ca">Canada</option>
+                    <option value="uk">United Kingdom</option>
+                    <option value="de">Germany</option>
+                    <option value="fr">France</option>
+                    <option value="it">Italy</option>
+                    <option value="au">Australia</option>
+                    <option value="in">India</option>
+                    <option value="jp">Japan</option>
+                    <option value="es">Spain</option>
+                    <option value="br">Brazil</option>
+                </select>
+            </label>
+            <button class="btn btn-primary btn-lg" id="welcome-signin" type="button">Sign in to Audible</button>
+            <p class="muted small">A browser window opens on Amazon. Nothing is downloaded until you press Sync.</p>
+        </div>
+
+        <div class="welcome-step" id="welcome-step-paste" hidden>
+            <p class="muted small">
+                Sign in in the browser. It finishes on a page whose address starts with
+                <span class="mono">https://www.amazon.com/ap/maplanding</span> — that page is the hand-off.
+            </p>
+            <label class="field">
+                <span>Paste the final maplanding URL</span>
+                <textarea class="input mono" id="welcome-response" rows="3" spellcheck="false"
+                          placeholder="https://www.amazon.com/ap/maplanding?openid.oa2.authorization_code=..."></textarea>
+            </label>
+            <p class="muted small">
+                Copy the whole address-bar URL from that page and paste it here. If it says the link
+                expired, choose <strong>Start over</strong> for a fresh one.
+            </p>
+            <div class="row welcome-actions">
+                <button class="btn btn-primary" id="welcome-finish" type="button">Finish sign-in</button>
+                <button class="btn btn-ghost" id="welcome-restart" type="button">Start over</button>
+            </div>
+            <p class="welcome-status" id="welcome-status" role="status" hidden></p>
+            <p class="muted small welcome-url-wrap">
+                Browser didn't open?
+                <a href="#" class="link" id="welcome-url">Open the sign-in page</a>, or copy this address:
+                <code class="welcome-url mono" id="welcome-url-text"></code>
+            </p>
+        </div>
+
+        <div class="welcome-step" id="welcome-step-done" hidden>
+            <p class="welcome-done">
+                Signed in as <strong id="welcome-name">your account</strong>. The device is stored in the
+                database, so there is nothing to restart.
+            </p>
+            <div class="row welcome-actions">
+                <button class="btn btn-primary btn-lg" id="welcome-sync" type="button">Sync my library</button>
+                <button class="btn btn-ghost" id="welcome-skip" type="button">Open the app</button>
+            </div>
+            <p class="welcome-status" id="welcome-sync-status" role="status" hidden></p>
+        </div>
+
+        <div class="welcome-foot">
+            <button class="link" id="welcome-import" type="button">I already have an audible-cli auth file</button>
+            <button class="link" id="welcome-close" type="button" hidden>Not now</button>
+        </div>
+    </div>
+</section>
+
+<div class="shell">
+    <aside class="sidebar">
+        <div class="brand">
+            <svg class="brand-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/>
+                <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2Z"/>
+                <path d="M9 7h7M9 11h5"/>
+            </svg>
+            <span>Audiliberate</span>
+        </div>
+        <nav class="nav" aria-label="Main">
+            <button class="nav-item is-active" data-view="now"><span class="dot"></span> Now</button>
+            <button class="nav-item" data-view="library">Library</button>
+            <button class="nav-item" data-view="settings">Settings</button>
+        </nav>
+        <div class="sidebar-foot">
+            <span id="version" class="mono">v0.1.0-dev</span>
+            <span class="muted">SQLite · Wails v3</span>
+        </div>
+    </aside>
+
+    <main class="main">
+        <div id="app-notice" class="notice" hidden></div>
+        <div id="app-error" class="error" hidden></div>
+
+        <section id="view-now">
+            <header class="topbar">
+                <div>
+                    <h1>Now</h1>
+                    <p class="subtitle">Audible library → one tagged, chaptered M4B per book.</p>
+                </div>
+                <div class="actions">
+                    <button class="btn btn-ghost" id="sync">Sync</button>
+                    <button class="btn btn-ghost" id="dry-run">Dry run</button>
+                    <button class="btn btn-ghost" id="stop" disabled>Stop</button>
+                    <button class="btn btn-primary" id="run-all">Run all</button>
+                </div>
+            </header>
+
+            <section class="grid">
+                <article class="card">
+                    <span class="eyebrow">Auth</span>
+                    <p class="value" id="auth-status">—</p>
+                    <p class="muted" id="auth-name">No device yet</p>
+                    <div class="card-actions">
+                        <button class="mini" id="auth-signin" type="button">Sign in</button>
+                    </div>
+                </article>
+                <article class="card">
+                    <span class="eyebrow">Library</span>
+                    <p class="value mono small" id="library-dir">—</p>
+                    <p class="muted"><span id="library-count">0</span> books</p>
+                </article>
+                <article class="card">
+                    <span class="eyebrow">Staging</span>
+                    <p class="value mono small" id="work-dir">—</p>
+                    <p class="muted">Temporary downloads and decrypted parts.</p>
+                </article>
+                <article class="card">
+                    <span class="eyebrow">Database</span>
+                    <p class="value mono small" id="db-path">—</p>
+                    <p class="muted"><span id="db-count">0</span> books · last sync <span id="last-sync">never</span></p>
+                </article>
+                <article class="card">
+                    <span class="eyebrow">Schedule</span>
+                    <p class="value" id="now-next-run">—</p>
+                    <p class="muted" id="now-schedule-detail">No automatic runs scheduled.</p>
+                </article>
+            </section>
+
+            <section class="card progress-card">
+                <div class="progress-head">
+                    <span class="eyebrow">Progress</span>
+                    <span class="muted" id="progress-count">idle</span>
+                </div>
+                <div class="bar"><div id="progress-bar"></div></div>
+                <p class="muted" id="progress-title">Nothing running.</p>
+            </section>
+
+            <section class="card log-card">
+                <div class="timeline-head">
+                    <span class="eyebrow">Log</span>
+                    <button class="mini" id="clear-log">Clear</button>
+                </div>
+                <pre id="log"></pre>
+            </section>
+        </section>
+
+        <section id="view-library" hidden>
+            <header class="topbar">
+                <div>
+                    <h1>Library</h1>
+                    <p class="subtitle">Database-backed. Sync pulls only new purchases.</p>
+                </div>
+                <div class="actions">
+                    <input class="input" id="search" type="search" placeholder="Filter title or author"/>
+                    <button class="btn btn-ghost" id="sync-library">Sync</button>
+                    <button class="btn btn-ghost" id="reconcile">Reconcile files</button>
+                    <button class="btn btn-ghost" id="refresh-library">Refresh</button>
+                    <button class="btn btn-primary" id="download-selected">Download selected</button>
+                </div>
+            </header>
+            <div class="card table-card">
+                <table class="library">
+                    <thead>
+                    <tr>
+                        <th class="check"></th>
+                        <th>Title</th>
+                        <th>Author</th>
+                        <th>Type</th>
+                        <th>Length</th>
+                        <th>Status</th>
+                        <th></th>
+                    </tr>
+                    </thead>
+                    <tbody id="library-body">
+                    <tr><td colspan="7" class="muted pad">Loading…</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+        <section id="view-settings" hidden>
+            <header class="topbar">
+                <div>
+                    <h1>Settings</h1>
+                    <p class="subtitle">Paths, marketplace, and database auth.</p>
+                </div>
+            </header>
+
+            <section class="card settings">
+                <div class="field">
+                    <span>Database</span>
+                    <p class="mono small" id="settings-db">—</p>
+                    <p class="muted">Auth tokens, device key, books, parts, and sync state live here — not in ~/.audible.</p>
+                </div>
+                <div class="field">
+                    <span>Device auth</span>
+                    <div class="row">
+                        <p class="value" id="settings-auth">Not connected</p>
+                        <button type="button" class="btn btn-ghost" id="settings-signin">Sign in / Reconnect</button>
+                        <button type="button" class="btn btn-ghost" id="import-auth">Import audible.json</button>
+                    </div>
+                    <p class="muted">Sign-in opens the guided welcome screen. The device is stored in the database, ready to use immediately.</p>
+                </div>
+            </section>
+
+            <form class="card settings" id="settings-form">
+                <label class="field">
+                    <span>Library folder</span>
+                    <div class="row">
+                        <input class="input mono" id="set-library" type="text"/>
+                        <button type="button" class="btn btn-ghost" id="browse-library">Browse</button>
+                    </div>
+                </label>
+                <label class="field">
+                    <span>Staging folder</span>
+                    <div class="row">
+                        <input class="input mono" id="set-work" type="text"/>
+                        <button type="button" class="btn btn-ghost" id="browse-work">Browse</button>
+                    </div>
+                </label>
+                <div class="two">
+                    <label class="field">
+                        <span>Preferred format</span>
+                        <select class="input" id="set-prefer">
+                            <option value="best">Best (AAXC, then AAX)</option>
+                            <option value="aaxc">AAXC only</option>
+                            <option value="aax">AAX only</option>
+                        </select>
+                    </label>
+                    <label class="field">
+                        <span>Marketplace</span>
+                        <select class="input" id="set-marketplace">
+                            <option value="us">United States</option>
+                            <option value="ca">Canada</option>
+                            <option value="uk">United Kingdom</option>
+                            <option value="de">Germany</option>
+                            <option value="fr">France</option>
+                            <option value="it">Italy</option>
+                            <option value="au">Australia</option>
+                            <option value="in">India</option>
+                            <option value="jp">Japan</option>
+                            <option value="es">Spain</option>
+                            <option value="br">Brazil</option>
+                        </select>
+                    </label>
+                </div>
+                <label class="field">
+                    <span>Naming template <span class="muted">(blank = {author}/{title}/{title}.m4b)</span></span>
+                    <input class="input mono" id="set-naming" type="text" placeholder="{author}/{title}/{title}.m4b"/>
+                </label>
+                <div class="form-actions">
+                    <button class="btn btn-primary" type="submit">Save settings</button>
+                    <span class="muted" id="settings-status"></span>
+                </div>
+            </form>
+
+            <form class="card settings" id="schedule-form">
+                <div>
+                    <span class="eyebrow">Automatic runs</span>
+                    <p class="muted">Incremental sync → download → decrypt → tag → one M4B per book. Runs while the app is open; use <span class="mono">audiliberate daemon</span> on a server.</p>
+                </div>
+                <label class="switch-field">
+                    <input type="checkbox" id="set-schedule-enabled"/>
+                    <span>Enable scheduled runs</span>
+                </label>
+                <div class="two">
+                    <label class="field">
+                        <span>Daily time <span class="muted">(local, HH:MM)</span></span>
+                        <input class="input mono" id="set-schedule-daily" type="time" placeholder="03:30"/>
+                    </label>
+                    <label class="field">
+                        <span>Also run every N hours <span class="muted">(0 = off)</span></span>
+                        <input class="input mono" id="set-schedule-interval" type="number" min="0" max="168" step="1"/>
+                    </label>
+                </div>
+                <label class="switch-field">
+                    <input type="checkbox" id="set-schedule-launch"/>
+                    <span>Check for a missed run after launch</span>
+                </label>
+                <label class="switch-field">
+                    <input type="checkbox" id="set-schedule-catchup"/>
+                    <span>Run right away when a slot was missed</span>
+                </label>
+                <div class="form-actions">
+                    <button class="btn btn-primary" type="submit">Save schedule</button>
+                    <button class="btn btn-ghost" type="button" id="schedule-run-now">Run now</button>
+                    <span class="muted" id="schedule-status"></span>
+                </div>
+                <p class="muted" id="schedule-next">Next run: —</p>
+            </form>
+
+            <section class="card settings">
+                <div>
+                    <span class="eyebrow">Desktop</span>
+                    <p class="muted">Closing to the tray keeps scheduled runs alive without a window on screen.</p>
+                </div>
+                <label class="switch-field">
+                    <input type="checkbox" id="set-close-to-tray"/>
+                    <span>Close to tray instead of quitting</span>
+                </label>
+                <label class="switch-field">
+                    <input type="checkbox" id="set-autostart"/>
+                    <span>Start Audiliberate at login (in the tray)</span>
+                </label>
+                <p class="muted" id="desktop-status"></p>
+            </section>
+        </section>
+    </main>
+</div>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>

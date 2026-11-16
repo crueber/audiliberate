@@ -1,0 +1,15 @@
+{
+	"fixed": {
+		"file_version": "0.1.0"
+	},
+	"info": {
+		"0409": {
+			"ProductVersion": "0.1.0",
+			"CompanyName": "Audiliberate",
+			"FileDescription": "Audible library to tagged, chaptered M4B",
+			"LegalCopyright": "(c) 2026, Audiliberate contributors",
+			"ProductName": "Audiliberate",
+			"Comments": "Audible library to M4B, with an in-house Audible client"
+		}
+	}
+}

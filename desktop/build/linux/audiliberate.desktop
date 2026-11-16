@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Audiliberate
+Exec=audiliberate
+Icon=audiliberate
+Categories=AudioVideo;Audio;
+Comment=Turn an Audible library into tagged, chaptered M4B files
+Terminal=false
+Keywords=audible;audiobook;m4b;aax;aaxc;
+Version=1.0
+GenericName=Audible Library to M4B
+StartupNotify=false
