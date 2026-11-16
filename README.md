@@ -177,18 +177,18 @@ failures.
 
 ## Development and release
 
-- **Forgejo** (`github.com`) is the source of truth.
-  `.forgejo/workflows/ci.yml` runs vet/tests/CLI cross-builds on push/PR and
-  publishes a CLI release for every `v*` tag.
-- **GitHub is a one-way mirror.** The manual Forgejo workflow “publish to
-  github” bumps a version, squash-publishes the tree, and pushes the tag; its
-  runners build the Linux, Windows and macOS desktop apps plus the CLI and
-  publish the GitHub release. Nothing on GitHub ever writes back to Forgejo.
-- Both hosts carry the same tags. Their releases differ only in what each build
-  farm can produce: Forgejo ships the headless CLI, GitHub adds the desktop
+- Development happens in the primary repository. Its CI runs vet/tests/CLI
+  cross-builds on push and pull request, and publishes a CLI release for every
+  `v*` tag.
+- GitHub is a one-way mirror. The manual “publish to github” workflow bumps a
+  version, squash-publishes the tree and pushes the tag; GitHub runners build
+  the Linux, Windows and macOS desktop apps plus the CLI and publish the GitHub
+  release. Nothing on GitHub ever writes back to the primary repository.
+- Both carry the same tags. Their releases differ only in what each build farm
+  can produce: the primary CI ships the headless CLI, GitHub adds the desktop
   packages.
-- See [docs/FORGEJO.md](docs/FORGEJO.md) and
-  [docs/PACKAGING.md](docs/PACKAGING.md).
+- See [docs/PACKAGING.md](docs/PACKAGING.md) for artifact names, signing and
+  notarization.
 
 ## Security
 

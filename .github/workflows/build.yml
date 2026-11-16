@@ -140,7 +140,9 @@ jobs:
             build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev
       - name: Install Wails
         run: |
-          go install github.com/wailsapp/wails/v3/cmd/wails3@${WAILS_VERSION}
+          # The v3 CLI itself links GTK; without -tags gtk3 it needs gtk4/WebKitGTK 6.0 even when
+          # the app it builds targets GTK3.
+          go install -tags gtk3 github.com/wailsapp/wails/v3/cmd/wails3@${WAILS_VERSION}
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
       - name: Build and package Linux desktop app
         env:
@@ -276,7 +278,7 @@ jobs:
 
   desktop-macos:
     name: Desktop macOS
-    runs-on: macos-14
+    runs-on: macos-15
     env:
       # Secrets are not available in step-level `if`; resolve the switches once.
       HAS_MACOS_CERT: ${{ secrets.MACOS_CERTIFICATE != '' && secrets.MACOS_CERTIFICATE_PASSWORD != '' && secrets.MACOS_SIGNING_IDENTITY != '' }}
