@@ -62,6 +62,14 @@ Pre-built binaries and installers are published on [Releases](https://github.com
 - **Windows (`amd64`):** NSIS installer or portable `.zip`.
 - **Headless CLI (`audiliberate`):** Linux, macOS, and Windows archives/binaries (`amd64` & `arm64`) for servers and NAS automation.
 
+### The first launch
+
+The app is ad-hoc signed rather than notarized by Apple, so macOS may warn you the first time it opens. If it refuses to open, go to **System Settings › Privacy & Security**, scroll down and choose **Open Anyway** once.
+
+> Hey! It's [@crueber](https://github.com/crueber). If someone wants to pay for my Apple Developer Account, I'm happy to get rid of the annoying nag when installing this tool.
+>
+> [♡ Sponsor crueber on GitHub](https://github.com/sponsors/crueber)
+
 ---
 
 ## Developer Info

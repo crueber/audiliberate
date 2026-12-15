@@ -113,12 +113,12 @@
       <div class="container">
         <div class="band-head">
           <h2>Built for macOS, Linux, Windows, and headless servers</h2>
-          <p>Every release ships signed/checksummed native installers and static Go CLI binaries with unified <span class="mono">SHA256SUMS</span>.</p>
+          <p>Every release ships checksummed native installers and static Go CLI binaries with unified <span class="mono">SHA256SUMS</span>.</p>
         </div>
         <div class="grid-3">
           <article class="card dl-card">
             <h3>macOS Universal (.dmg)</h3>
-            <p>Apple Silicon &amp; Intel universal native <span class="mono">.app</span> bundle inside a drag-to-Applications disk image.</p>
+            <p>Apple Silicon &amp; Intel universal native <span class="mono">.app</span> bundle inside a drag-to-Applications disk image. Ad-hoc signed — see <a href="#first-launch">The first launch</a> below.</p>
             <span class="dl-file">audiliberate-desktop_*_macos_universal.dmg</span>
           </article>
           <article class="card dl-card">
@@ -131,6 +131,18 @@
             <p>Windows NSIS/ZIP desktop build plus standalone CLI (<span class="mono">amd64</span> / <span class="mono">arm64</span>) for NAS or cron automation.</p>
             <span class="dl-file">audiliberate_{os}_{arch}</span>
           </article>
+        </div>
+
+        <div class="card first-launch-card" id="first-launch">
+          <h3>The first launch</h3>
+          <p>The app is ad-hoc signed rather than notarized by Apple, so macOS may warn you the first time it opens. If it refuses to open, go to <strong>System Settings &rsaquo; Privacy &amp; Security</strong>, scroll down and choose <strong>Open Anyway</strong> once.</p>
+          <blockquote class="author-note">
+            Hey! It's <a href="https://github.com/crueber" target="_blank" rel="noopener">@crueber</a>. If someone wants to pay for my Apple Developer Account, I'm happy to get rid of the annoying nag when installing this tool.
+          </blockquote>
+          <a class="sponsor-link" href="https://github.com/sponsors/crueber" target="_blank" rel="noopener">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>
+            Sponsor crueber on GitHub
+          </a>
         </div>
       </div>
     </section>
@@ -170,6 +182,12 @@ WAILS_EXP_USE_WAKE=1 wails3 build linux   # -&gt; .AppImage</pre>
             <summary>Is Audiliberate really free?</summary>
             <div class="faq-body">
               <p><strong>Yes — Audiliberate is 100% free, open source, and always will be.</strong> It is licensed under the <a href="https://github.com/crueber/audiliberate/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a> with no subscriptions, paywalls, account tiers, ads, or telemetry. You can inspect the full source code, build it yourself, modify it, or share it freely.</p>
+            </div>
+          </details>
+          <details class="faq-item">
+            <summary>Why does macOS warn on the first launch?</summary>
+            <div class="faq-body">
+              <p>Audiliberate is ad-hoc signed rather than notarized with a paid Apple Developer account. If macOS refuses to open it, go to <strong>System Settings &rsaquo; Privacy &amp; Security</strong>, scroll down and choose <strong>Open Anyway</strong> once (or run <span class="mono">xattr -d com.apple.quarantine ~/Downloads/audiliberate-desktop_*_macos_universal.dmg</span>). Want to help fund Apple notarization? <a href="https://github.com/sponsors/crueber" target="_blank" rel="noopener">Sponsor @crueber on GitHub</a>.</p>
             </div>
           </details>
           <details class="faq-item">
