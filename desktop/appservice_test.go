@@ -278,3 +278,75 @@ func TestSignInInAppCancelAndConcurrency(t *testing.T) {
 		t.Fatalf("expected errAuthWindowUnsupported, got %v", err)
 	}
 }
+
+func TestResetBooksClearsStagingAndPreservesLibraryOutput(t *testing.T) {
+	svc := newTestService(t)
+
+	if err := svc.db.UpsertBooks([]audible.LibraryItem{{
+		ASIN:                "B000RESET1",
+		Title:               "Resettable Book",
+		Authors:             []audible.Name{{Name: "Fyodor Dostoyevsky"}},
+		ContentDeliveryType: "MultiPartBook",
+		ContentType:         "Product",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+
+	bookWork := filepath.Join(svc.cfg.WorkDir, "B000RESET1")
+	if err := os.MkdirAll(bookWork, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stagedSrc := filepath.Join(bookWork, "B000RESET1.aaxc")
+	if err := os.WriteFile(stagedSrc, []byte("staged"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	libOut := filepath.Join(svc.cfg.LibraryDir, "Fyodor Dostoyevsky", "Resettable Book", "Resettable Book.m4b")
+	if err := os.MkdirAll(filepath.Dir(libOut), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(libOut, []byte("existing-library-m4b"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := svc.db.UpdateBookDownloaded("B000RESET1", stagedSrc, "", "", "aaxc"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.db.UpdateBookMoved("B000RESET1", libOut, 1234, 600, 10, true, "aaxc", false); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := svc.ResetBooks([]string{"../evil"}); err == nil {
+		t.Fatal("expected ResetBooks to reject invalid ASIN")
+	}
+
+	svc.mu.Lock()
+	svc.running = true
+	svc.mu.Unlock()
+	if _, err := svc.ResetBooks([]string{"B000RESET1"}); err == nil {
+		t.Fatal("expected ResetBooks to refuse while running")
+	}
+	svc.mu.Lock()
+	svc.running = false
+	svc.mu.Unlock()
+
+	count, err := svc.ResetBooks([]string{"B000RESET1", "B000RESET1"})
+	if err != nil {
+		t.Fatalf("ResetBooks: %v", err)
+	}
+	if count != 1 {
+		t.Fatalf("count = %d, want 1", count)
+	}
+	if _, err := os.Stat(bookWork); !os.IsNotExist(err) {
+		t.Fatalf("staging folder %s still exists after ResetBooks", bookWork)
+	}
+	if got, err := os.ReadFile(libOut); err != nil || string(got) != "existing-library-m4b" {
+		t.Fatalf("library file was modified during ResetBooks: err=%v data=%q", err, got)
+	}
+	b, err := svc.db.GetBook("B000RESET1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.Status != store.StatusNew || b.OutputPath != "" {
+		t.Fatalf("expected book reset to new with cleared outputPath, got %+v", b)
+	}
+}

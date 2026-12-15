@@ -975,6 +975,8 @@ func (p *Pipeline) moveOne(ctx context.Context, b store.Book, destDir string, op
 			res.Bytes = fi.Size()
 			return res
 		}
+	} else if fi, serr := os.Stat(final); serr == nil && fi.Size() > 0 {
+		p.stageLog(opts, "  replacing existing: %s", final)
 	}
 
 	// Plan companion PDF move upfront so totalBytes reflects both files.

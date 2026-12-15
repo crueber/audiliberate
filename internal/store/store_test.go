@@ -188,6 +188,34 @@ func TestListRecentBooksAndStagedTransitions(t *testing.T) {
 	if !st.HasOutputPath("/lib/Jane Doe/Book 25/Book 25.m4b") || !st.HasOutputPath("/lib/Jane Doe/Book 25/Book 25.pdf") || st.HasOutputPath("/etc/passwd") {
 		t.Fatalf("HasOutputPath unexpected result")
 	}
+
+	// ResetBook clears pipeline & output state while keeping catalog metadata & pdf_url.
+	if err := st.UpsertParts("B025", []audible.LibraryItem{{ASIN: "B025_P1", RuntimeLengthMin: 30}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpdatePart("B025", "B025_P1", StatusDone, "/work/p1.aax", "/work/p1.m4b", "", 1024); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ResetBook("B025"); err != nil {
+		t.Fatalf("ResetBook: %v", err)
+	}
+	b, err = st.GetBook("B025")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.Status != StatusNew || b.OutputPath != "" || b.OutputPDFPath != "" || b.OutputBytes != 0 || b.Chapters != 0 || b.HasCover {
+		t.Fatalf("unexpected book after ResetBook: %+v", b)
+	}
+	if b.Title != "Book 25" {
+		t.Fatalf("catalog title lost on ResetBook: %+v", b)
+	}
+	parts, err := st.ListParts("B025")
+	if err != nil || len(parts) != 1 || parts[0].Status != StatusNew || parts[0].SourcePath != "" || parts[0].OutputPath != "" {
+		t.Fatalf("expected parts reset to new, got parts=%+v err=%v", parts, err)
+	}
+	if err := st.ResetBook("DOESNOTEXIST"); err == nil {
+		t.Fatal("expected error resetting unknown ASIN")
+	}
 }
 
 func TestValidASINAndDBPermissions(t *testing.T) {

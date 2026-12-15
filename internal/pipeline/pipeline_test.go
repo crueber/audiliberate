@@ -584,3 +584,85 @@ func TestMoveReportsByteProgressAndSupportsCancel(t *testing.T) {
 		t.Fatalf("cancelled Move book status=%q, want converted", b2.Status)
 	}
 }
+
+func TestMoveOverwriteReplacesExistingFile(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "test.db")
+	workDir := filepath.Join(dir, "work")
+	destDir := filepath.Join(dir, "audiobooks")
+
+	st, err := store.Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	if err := st.UpsertBooks([]audible.LibraryItem{{
+		ASIN:                "B000OVER01",
+		Title:               "Replaced Book",
+		Authors:             []audible.Name{{Name: "Eve Author"}},
+		ContentDeliveryType: "SinglePartBook",
+		ContentType:         "Product",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+
+	destPath := filepath.Join(destDir, "Eve Author", "Replaced Book", "Replaced Book.m4b")
+	if err := os.MkdirAll(filepath.Dir(destPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(destPath, []byte("old-broken-m4b"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	bookWork := filepath.Join(workDir, "B000OVER01")
+	if err := os.MkdirAll(bookWork, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stagedM4B := filepath.Join(bookWork, "B000OVER01.m4b")
+	newData := []byte("fresh-fixed-m4b-payload")
+	if err := os.WriteFile(stagedM4B, newData, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpdateBookConverted("B000OVER01", stagedM4B, int64(len(newData)), 120, 3, false, "aaxc"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Overwrite: false skips existing file.
+	pSkip, err := New(Config{
+		LibraryDir: destDir,
+		WorkDir:    workDir,
+		Overwrite:  false,
+		LocalOnly:  true,
+		Store:      st,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resSkip, err := pSkip.Move(context.Background(), []string{"B000OVER01"}, destDir, StageOptions{})
+	if err != nil || len(resSkip) != 1 || resSkip[0].Status != StatusSkipped {
+		t.Fatalf("expected skip when Overwrite=false, got res=%+v err=%v", resSkip, err)
+	}
+	if got, _ := os.ReadFile(destPath); string(got) != "old-broken-m4b" {
+		t.Fatalf("existing file unexpectedly modified when Overwrite=false: %q", got)
+	}
+
+	// Overwrite: true atomically replaces existing file.
+	pOver, err := New(Config{
+		LibraryDir: destDir,
+		WorkDir:    workDir,
+		Overwrite:  true,
+		LocalOnly:  true,
+		Store:      st,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resOver, err := pOver.Move(context.Background(), []string{"B000OVER01"}, destDir, StageOptions{})
+	if err != nil || len(resOver) != 1 || resOver[0].Status != StatusDone {
+		t.Fatalf("expected done when Overwrite=true, got res=%+v err=%v", resOver, err)
+	}
+	if got, _ := os.ReadFile(destPath); string(got) != string(newData) {
+		t.Fatalf("expected replaced content %q, got %q", newData, got)
+	}
+}

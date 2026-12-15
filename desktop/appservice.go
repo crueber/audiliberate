@@ -893,6 +893,66 @@ func (s *AppService) MoveBooks(asins []string, destDir string) error {
 	return s.startStage("move", asins, destDir)
 }
 
+// ResetBooks clears staging files and pipeline status for the given ASINs so
+// already-moved, failed, or partially processed books can be re-downloaded and
+// re-converted cleanly. Existing files in the destination library folder are
+// left untouched until replaced on Move.
+func (s *AppService) ResetBooks(asins []string) (int, error) {
+	if len(asins) == 0 {
+		return 0, fmt.Errorf("select at least one book first")
+	}
+	s.mu.Lock()
+	if s.running || s.syncing || s.updating {
+		s.mu.Unlock()
+		return 0, fmt.Errorf("finish or stop the active operation before resetting books")
+	}
+	if s.db == nil {
+		s.mu.Unlock()
+		return 0, fmt.Errorf("database not open")
+	}
+	db := s.db
+	workDir := s.cfg.WorkDir
+	s.mu.Unlock()
+
+	seen := make(map[string]struct{}, len(asins))
+	cleanASINs := make([]string, 0, len(asins))
+	for _, raw := range asins {
+		asin := strings.TrimSpace(raw)
+		if asin == "" {
+			continue
+		}
+		if !store.ValidASIN(asin) {
+			return 0, fmt.Errorf("invalid ASIN %q", raw)
+		}
+		if _, ok := seen[asin]; ok {
+			continue
+		}
+		seen[asin] = struct{}{}
+		cleanASINs = append(cleanASINs, asin)
+	}
+	if len(cleanASINs) == 0 {
+		return 0, fmt.Errorf("select at least one book first")
+	}
+
+	resetCount := 0
+	for _, asin := range cleanASINs {
+		if workDir != "" {
+			bookWork := filepath.Join(workDir, asin)
+			if subpathContained(workDir, bookWork) && filepath.Clean(bookWork) != filepath.Clean(workDir) {
+				if err := os.RemoveAll(bookWork); err != nil {
+					return resetCount, fmt.Errorf("clear staging for %s: %w", asin, err)
+				}
+			}
+		}
+		if err := db.ResetBook(asin); err != nil {
+			return resetCount, err
+		}
+		s.logf("reset %s (ready to download again)", asin)
+		resetCount++
+	}
+	return resetCount, nil
+}
+
 func (s *AppService) startStage(stage string, asins []string, destDir string) error {
 	if len(asins) == 0 {
 		return fmt.Errorf("select at least one book first")
@@ -955,6 +1015,7 @@ func (s *AppService) startStage(stage string, asins []string, destDir string) er
 			Prefer:      cfg.Prefer,
 			Naming:      cfg.Naming,
 			KeepSource:  cfg.KeepSource,
+			Overwrite:   stage == "move",
 			LocalOnly:   stage != "download",
 			Store:       db,
 			Auth:        auth,

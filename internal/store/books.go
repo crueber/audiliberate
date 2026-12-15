@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 
@@ -541,6 +542,40 @@ func (s *Store) UpdatePart(parentASIN, asin, status, sourcePath, outputPath, err
 func (s *Store) MarkBookMissing(asin string) error {
 	_, err := s.db.Exec(`UPDATE books SET status='missing', updated_at=? WHERE asin=?`, now(), asin)
 	return err
+}
+
+// ResetBook clears pipeline/output state for asin and any child parts so the
+// book can be downloaded, converted, and moved again without removing catalog
+// metadata.
+func (s *Store) ResetBook(asin string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	ts := now()
+	res, err := tx.Exec(`UPDATE books SET status=?, output_path=NULL, output_pdf_path=NULL, output_bytes=NULL,
+		duration=NULL, chapters=NULL, has_cover=NULL, mode=NULL,
+		staged_source_path=NULL, staged_voucher_path=NULL, staged_cover_path=NULL,
+		staged_chapters_path=NULL, staged_pdf_path=NULL, staged_m4b_path=NULL, staged_mode=NULL,
+		has_pdf=CASE WHEN pdf_url IS NOT NULL AND pdf_url != '' THEN 1 ELSE 0 END,
+		error=NULL, updated_at=? WHERE asin=?`, StatusNew, ts, asin)
+	if err != nil {
+		return err
+	}
+	rows, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if rows == 0 {
+		return fmt.Errorf("book %s not found", asin)
+	}
+	if _, err := tx.Exec(`UPDATE parts SET status=?, source_path=NULL, output_path=NULL, bytes=NULL, error=NULL, updated_at=? WHERE parent_asin=?`,
+		StatusNew, ts, asin); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // SetBookPath links a reconciled file to a book.

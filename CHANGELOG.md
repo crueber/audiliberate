@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.5] - 2026-12-15
+
+### Added
+- **Reset book status for re-download & re-conversion (`internal/store`, `desktop/`):** Added per-row and bulk **Reset** buttons to clear staged cache and pipeline state back to `Ready` (without deleting existing library files until replaced on **Move**), plus atomic destination overwrite when moving converted books from the desktop app.
+
 ## [1.0.4] - 2026-12-15
 
 ### Added
@@ -59,7 +64,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Initial headless CLI (`cmd/audiliberate`), PKCE login helper (`cmd/audiblelogin`), pure-Go Audible client, SQLite state store, and AAX/AAXC/multipart merge pipeline foundation.
 
-[Unreleased]: https://github.com/crueber/audiliberate/compare/v1.0.4...HEAD
+[Unreleased]: https://github.com/crueber/audiliberate/compare/v1.0.5...HEAD
+[1.0.5]: https://github.com/crueber/audiliberate/compare/v1.0.4...v1.0.5
 [1.0.4]: https://github.com/crueber/audiliberate/compare/v1.0.3...v1.0.4
 [1.0.3]: https://github.com/crueber/audiliberate/compare/v1.0.2...v1.0.3
 [1.0.2]: https://github.com/crueber/audiliberate/compare/v1.0.1...v1.0.2

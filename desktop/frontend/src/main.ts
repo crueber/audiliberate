@@ -281,6 +281,10 @@ function canMove(b: BookRow): boolean {
     return b.status === "converted" || (b.status === "failed" && !!b.stagedM4BPath);
 }
 
+function canReset(b: BookRow): boolean {
+    return b.status !== "new" && b.status !== "";
+}
+
 function eligibleASINs(pred: (b: BookRow) => boolean): string[] {
     const byASIN = new Map(books.map((b) => [b.asin, b]));
     const out: string[] = [];
@@ -298,6 +302,7 @@ function updateActionBar() {
     const dl = eligibleASINs(canDownload);
     const cv = eligibleASINs(canConvert);
     const mv = eligibleASINs(canMove);
+    const rs = eligibleASINs(canReset);
 
     setText("selected-count", `${selected.size} selected`);
     setText("count-download", String(dl.length));
@@ -309,6 +314,9 @@ function updateActionBar() {
     ($<HTMLButtonElement>("btn-move")).disabled = busy || mv.length === 0;
     ($<HTMLButtonElement>("select-all")).disabled = busy || books.length === 0;
     ($<HTMLButtonElement>("clear-selection")).disabled = busy || selected.size === 0;
+    const resetBtn = $<HTMLButtonElement>("btn-reset");
+    resetBtn.disabled = busy || rs.length === 0;
+    resetBtn.textContent = rs.length > 0 ? `Reset (${rs.length})` : "Reset";
 
     $("progress-row").hidden = !busy;
 }
@@ -511,6 +519,29 @@ function renderBooks() {
                 AppService.Reveal(b.outputPath!).catch((e) => showError(errorText(e)));
             });
             right.appendChild(openBtn);
+        }
+        if (canReset(b)) {
+            const resetBtn = document.createElement("button");
+            resetBtn.className = "mini";
+            resetBtn.type = "button";
+            resetBtn.textContent = "Reset";
+            resetBtn.title = "Clear staging and reset status to Ready (keeps existing library file until replaced on Move)";
+            resetBtn.disabled = !!state?.running;
+            resetBtn.addEventListener("click", async (ev) => {
+                ev.stopPropagation();
+                showError("");
+                resetBtn.disabled = true;
+                try {
+                    await AppService.ResetBooks([b.asin]);
+                    selected.add(b.asin);
+                    await loadBooks();
+                    await refreshState();
+                } catch (err) {
+                    resetBtn.disabled = false;
+                    showError(errorText(err));
+                }
+            });
+            right.appendChild(resetBtn);
         }
         row.appendChild(right);
 
@@ -896,6 +927,23 @@ async function boot() {
     });
     $("btn-stop").addEventListener("click", () => {
         AppService.Stop().catch((e) => showError(errorText(e)));
+    });
+    $("btn-reset").addEventListener("click", async () => {
+        showError("");
+        const asins = eligibleASINs(canReset);
+        if (!asins.length) return;
+        const btn = $<HTMLButtonElement>("btn-reset");
+        btn.disabled = true;
+        try {
+            await AppService.ResetBooks(asins);
+            for (const asin of asins) selected.add(asin);
+            await loadBooks();
+            await refreshState();
+        } catch (err) {
+            showError(errorText(err));
+        } finally {
+            updateActionBar();
+        }
     });
 
     const toggleLog = () => {
