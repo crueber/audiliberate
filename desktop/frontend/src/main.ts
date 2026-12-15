@@ -9,36 +9,44 @@ interface AppState {
     libraryDir: string;
     workDir: string;
     prefer: string;
+    naming: string;
+    keepSource: boolean;
+    recentLimit: number;
     running: boolean;
+    activeStage: string;
     bookCount: number;
     lastSync: string;
+    fullSynced: boolean;
+    lastFullSync?: string;
     logs: string[] | null;
     lastError: string;
-    closeToTray: boolean;
-    autostart: boolean;
     firstRun: boolean;
+    inAppLoginSupported: boolean;
     notice: string;
 }
 
-interface LibraryRow {
+interface BookRow {
     asin: string;
-    parentAsin?: string;
     title: string;
     author: string;
-    delivery: string;
+    narrator?: string;
+    series?: string;
     runtimeMin: number;
-    aaxc: boolean;
-    aax: boolean;
+    purchaseDate?: string;
+    dateAdded?: string;
+    coverUrl?: string;
+    delivery: string;
     status: string;
-    path?: string;
-    part?: number;
-}
-
-interface RunSummary {
-    done: number;
-    skipped: number;
-    failed: number;
+    stagedSourcePath?: string;
+    stagedM4BPath?: string;
+    outputPath?: string;
     error?: string;
+    duration?: number;
+    chapters?: number;
+    bytes?: number;
+    hasCover?: boolean;
+    hasPdf?: boolean;
+    outputPdfPath?: string;
 }
 
 interface SyncResult {
@@ -47,42 +55,44 @@ interface SyncResult {
     full: boolean;
 }
 
-interface ScheduleStatus {
-    enabled: boolean;
-    dailyAt: string;
-    intervalHours: number;
-    runOnLaunch: boolean;
-    catchUp: boolean;
-    running: boolean;
-    lastRun: string;
-    nextRun: string;
-    nextIn: string;
-    note: string;
+interface StageSummary {
+    stage: string;
+    done: number;
+    skipped: number;
+    failed: number;
+    error?: string;
+}
+
+interface StageProgress {
+    stage: string;
+    current: number;
+    total: number;
+    asin: string;
+    title: string;
+    bytesDone: number;
+    bytesTotal: number;
 }
 
 let state: AppState | null = null;
-let sched: ScheduleStatus | null = null;
-let rows: LibraryRow[] = [];
+let books: BookRow[] = [];
 let selected = new Set<string>();
-let partsCache = new Map<string, LibraryRow[]>();
-let expanded = new Set<string>();
+let scope: "recent" | "all" = "recent";
+let currentView: "books" | "settings" = "books";
+let logExpanded = false;
+let syncing = false;
 let loginURL = "";
+let inAppSwitchToBrowser = false;
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
-// errorText strips the "Error: " prefix Wails puts on rejected calls so the
-// message reads like a sentence in the UI.
 function errorText(err: unknown): string {
     const text = err instanceof Error ? err.message : String(err);
     return text.replace(/^Error:\s*/i, "").trim();
 }
 
-function logLine(line: string) {
-    const pre = $("log");
-    pre.textContent = (pre.textContent ?? "") + line + "\n";
-    const lines = pre.textContent.split("\n");
-    if (lines.length > 600) pre.textContent = lines.slice(-600).join("\n");
-    pre.scrollTop = pre.scrollHeight;
+function setText(id: string, text: string) {
+    const el = document.getElementById(id);
+    if (el) el.textContent = text;
 }
 
 function showError(msg: string) {
@@ -91,54 +101,135 @@ function showError(msg: string) {
     el.hidden = !msg;
 }
 
-function setText(id: string, text: string) {
-    const el = document.getElementById(id);
-    if (el) el.textContent = text;
+function logLine(line: string) {
+    const pre = $("log");
+    pre.textContent = (pre.textContent ?? "") + line + "\n";
+    const lines = pre.textContent.split("\n");
+    if (lines.length > 600) pre.textContent = lines.slice(-600).join("\n");
+    pre.scrollTop = pre.scrollHeight;
+    setText("log-latest", line);
 }
 
-function badge(status: string): HTMLSpanElement {
-    const span = document.createElement("span");
-    span.className = "badge " + status;
-    span.textContent = status;
-    return span;
+function formatRuntime(mins: number): string {
+    if (!mins || mins <= 0) return "";
+    const h = Math.floor(mins / 60);
+    const m = mins % 60;
+    return h > 0 ? `${h}h ${m}m` : `${m}m`;
 }
 
-function deliveryLabel(d: string): string {
-    if (d === "MultiPartBook") return "multipart";
-    if (d === "SinglePartBook") return "single";
-    if (d === "AudioPart") return "part";
-    return d || "—";
+function formatShortDate(raw?: string): string {
+    if (!raw) return "";
+    const d = new Date(raw);
+    if (Number.isNaN(d.getTime())) return "";
+    return d.toLocaleDateString(undefined, {month: "short", day: "numeric", year: "numeric"});
+}
+
+function formatBytesMB(bytes: number): string {
+    return (bytes / (1024 * 1024)).toFixed(1) + " MB";
+}
+
+const ALLOWED_STATUS_CLASSES = new Set(["new", "downloaded", "converted", "done", "failed", "missing"]);
+
+function safeCoverURL(raw?: string): string {
+    if (!raw) return "";
+    try {
+        const u = new URL(raw);
+        return u.protocol === "https:" ? u.toString() : "";
+    } catch {
+        return "";
+    }
+}
+
+function statusLabel(status: string): string {
+    switch (status) {
+        case "new": return "Ready";
+        case "downloaded": return "Downloaded";
+        case "converted": return "Converted";
+        case "done": return "Moved";
+        case "failed": return "Failed";
+        case "missing": return "Missing";
+        default: return status || "Ready";
+    }
+}
+
+function canDownload(b: BookRow): boolean {
+    return b.status === "new" || b.status === "failed" || b.status === "missing" || b.status === "";
+}
+
+function canConvert(b: BookRow): boolean {
+    return b.status === "downloaded" || (b.status === "failed" && !!b.stagedSourcePath);
+}
+
+function canMove(b: BookRow): boolean {
+    return b.status === "converted" || (b.status === "failed" && !!b.stagedM4BPath);
+}
+
+function eligibleASINs(pred: (b: BookRow) => boolean): string[] {
+    const byASIN = new Map(books.map((b) => [b.asin, b]));
+    const out: string[] = [];
+    for (const asin of selected) {
+        const b = byASIN.get(asin);
+        if (b && pred(b)) out.push(asin);
+    }
+    return out;
+}
+
+function updateActionBar() {
+    const busy = !!state?.running;
+    const authOK = !!state?.authOk;
+
+    const dl = eligibleASINs(canDownload);
+    const cv = eligibleASINs(canConvert);
+    const mv = eligibleASINs(canMove);
+
+    setText("selected-count", `${selected.size} selected`);
+    setText("count-download", String(dl.length));
+    setText("count-convert", String(cv.length));
+    setText("count-move", String(mv.length));
+
+    ($<HTMLButtonElement>("btn-download")).disabled = busy || !authOK || dl.length === 0;
+    ($<HTMLButtonElement>("btn-convert")).disabled = busy || cv.length === 0;
+    ($<HTMLButtonElement>("btn-move")).disabled = busy || mv.length === 0;
+    ($<HTMLButtonElement>("select-all")).disabled = busy || books.length === 0;
+    ($<HTMLButtonElement>("clear-selection")).disabled = busy || selected.size === 0;
+
+    $("progress-row").hidden = !busy;
 }
 
 function renderState() {
     if (!state) return;
-    setText("auth-status", state.authOk ? "Connected" : "Not connected");
-    setText("auth-name", state.authOk
-        ? (state.authName || "device in database")
-        : (state.lastError || "No device yet — sign in to connect."));
-    setText("auth-signin", state.authOk ? "Reconnect" : "Sign in");
-    setText("library-dir", state.libraryDir);
-    setText("work-dir", state.workDir);
-    setText("db-path", state.dbPath);
-    setText("db-count", String(state.bookCount));
-    setText("last-sync", state.lastSync ? new Date(state.lastSync).toLocaleString() : "never");
-    setText("library-count", String(state.bookCount));
+
+    const chip = $("account-btn");
+    chip.textContent = state.authOk ? (state.authName || "Connected") : "Sign in";
+    chip.classList.toggle("is-ok", state.authOk);
+
+    setText("dest-dir-label", state.libraryDir || "~/Audiobooks");
+    setText("welcome-library", state.libraryDir || "~/Audiobooks");
     setText("settings-db", state.dbPath);
     setText("settings-auth", state.authOk ? (state.authName || "Connected") : "Not connected");
-    setText("welcome-library", state.libraryDir || "your library folder");
+
+    ($<HTMLButtonElement>("refresh-books")).disabled = state.running || syncing || !state.authOk;
+    ($<HTMLButtonElement>("sync-all")).disabled = state.running || syncing || !state.authOk;
+    ($<HTMLButtonElement>("empty-refresh")).disabled = state.running || syncing || !state.authOk;
+
+    const scopeAll = $("scope-all");
+    if (syncing && scope === "all") {
+        scopeAll.textContent = "All Books (syncing…)";
+    } else if (state.fullSynced && state.bookCount > 0) {
+        scopeAll.textContent = `All Books (${state.bookCount})`;
+    } else {
+        scopeAll.textContent = "All Books";
+    }
+
     $<HTMLInputElement>("set-library").value = state.libraryDir;
     $<HTMLInputElement>("set-work").value = state.workDir;
     $<HTMLSelectElement>("set-prefer").value = state.prefer || "best";
     $<HTMLSelectElement>("set-marketplace").value = state.marketplace || "us";
     $<HTMLSelectElement>("welcome-marketplace").value = state.marketplace || "us";
-    ($<HTMLButtonElement>("run-all")).disabled = state.running || !state.authOk;
-    ($<HTMLButtonElement>("dry-run")).disabled = state.running || !state.authOk;
-    ($<HTMLButtonElement>("sync")).disabled = state.running || !state.authOk;
-    ($<HTMLButtonElement>("sync-library")).disabled = state.running || !state.authOk;
-    ($<HTMLButtonElement>("stop")).disabled = !state.running;
+    $<HTMLInputElement>("set-naming").value = state.naming || "";
+    $<HTMLInputElement>("set-keep-source").checked = !!state.keepSource;
+    void refreshNamingPreview();
 
-    // A default that could not be used (unwritable home, unusable folder) is a
-    // message in the window, not a failed launch.
     const notice = $("app-notice");
     notice.textContent = state.notice || "";
     notice.hidden = !state.notice;
@@ -149,276 +240,289 @@ function renderState() {
         const pre = $("log");
         pre.textContent = state.logs.join("\n") + "\n";
         pre.scrollTop = pre.scrollHeight;
+        setText("log-latest", state.logs[state.logs.length - 1]);
     }
+
+    updateActionBar();
+}
+
+function renderBooks() {
+    const list = $("books-list");
+    const empty = $("books-empty");
+    list.innerHTML = "";
+
+    const validASINs = new Set(books.map((b) => b.asin));
+    for (const asin of [...selected]) {
+        if (!validASINs.has(asin)) selected.delete(asin);
+    }
+
+    if (!books.length) {
+        empty.hidden = false;
+        const query = ($<HTMLInputElement>("search").value || "").trim();
+        if (query) {
+            setText("empty-title", "No matching books.");
+            setText("empty-sub", "Try clearing your search filter or switch to All Books.");
+            $("empty-refresh").hidden = true;
+        } else {
+            setText("empty-title", "No books loaded yet.");
+            setText(
+                "empty-sub",
+                scope === "all"
+                    ? "Click Refresh to load your full Audible library."
+                    : "Click Refresh to fetch the last 20 books added to your Audible account.",
+            );
+            $("empty-refresh").hidden = !state?.authOk;
+        }
+        updateActionBar();
+        return;
+    }
+
+    empty.hidden = true;
+    const frag = document.createDocumentFragment();
+
+    for (const b of books) {
+        const row = document.createElement("div");
+        row.className = "book-row";
+        if (selected.has(b.asin)) row.classList.add("is-selected");
+        row.dataset.asin = b.asin;
+
+        const toggle = () => {
+            if (selected.has(b.asin)) selected.delete(b.asin);
+            else selected.add(b.asin);
+            row.classList.toggle("is-selected", selected.has(b.asin));
+            cb.checked = selected.has(b.asin);
+            updateActionBar();
+        };
+
+        row.addEventListener("click", toggle);
+
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.className = "book-check";
+        cb.checked = selected.has(b.asin);
+        cb.setAttribute("aria-label", `Select ${b.title}`);
+        cb.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            if (cb.checked) selected.add(b.asin);
+            else selected.delete(b.asin);
+            row.classList.toggle("is-selected", cb.checked);
+            updateActionBar();
+        });
+        row.appendChild(cb);
+
+        const cover = document.createElement("div");
+        cover.className = "book-cover";
+        const coverURL = safeCoverURL(b.coverUrl);
+        if (coverURL) {
+            const img = document.createElement("img");
+            img.src = coverURL;
+            img.alt = "";
+            img.loading = "lazy";
+            img.referrerPolicy = "no-referrer";
+            img.addEventListener("error", () => {
+                cover.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2Z"/></svg>`;
+            });
+            cover.appendChild(img);
+        } else {
+            cover.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2Z"/></svg>`;
+        }
+        row.appendChild(cover);
+
+        const info = document.createElement("div");
+        info.className = "book-info";
+
+        const titleLine = document.createElement("div");
+        titleLine.className = "book-title-line";
+        const title = document.createElement("span");
+        title.className = "book-title";
+        title.textContent = b.title || b.asin;
+        titleLine.appendChild(title);
+        if (b.delivery === "MultiPartBook") {
+            const mp = document.createElement("span");
+            mp.className = "badge multipart";
+            mp.textContent = "multipart";
+            titleLine.appendChild(mp);
+        }
+        if (b.hasPdf) {
+            const pdf = document.createElement("span");
+            pdf.className = "badge pdf";
+            pdf.textContent = "PDF";
+            pdf.title = b.outputPdfPath ? `Companion PDF saved: ${b.outputPdfPath}` : "Includes companion PDF";
+            titleLine.appendChild(pdf);
+        }
+        info.appendChild(titleLine);
+
+        const meta = document.createElement("div");
+        meta.className = "book-meta";
+        const parts: string[] = [];
+        parts.push(b.author || "Unknown Author");
+        if (b.series) parts.push(b.series);
+        const rt = formatRuntime(b.runtimeMin);
+        if (rt) parts.push(rt);
+        const added = formatShortDate(b.dateAdded || b.purchaseDate);
+        if (added) parts.push(`Added ${added}`);
+        meta.textContent = parts.join(" · ");
+        info.appendChild(meta);
+
+        if (b.status === "failed" && b.error) {
+            const err = document.createElement("div");
+            err.className = "book-error";
+            err.textContent = b.error;
+            info.appendChild(err);
+        }
+        row.appendChild(info);
+
+        const right = document.createElement("div");
+        right.className = "book-right";
+        const badge = document.createElement("span");
+        const statusCls = ALLOWED_STATUS_CLASSES.has(b.status) ? b.status : "new";
+        badge.className = "badge " + statusCls;
+        badge.textContent = statusLabel(b.status);
+        right.appendChild(badge);
+
+        if (b.outputPath) {
+            const openBtn = document.createElement("button");
+            openBtn.className = "mini";
+            openBtn.type = "button";
+            openBtn.textContent = "Open";
+            openBtn.addEventListener("click", (ev) => {
+                ev.stopPropagation();
+                AppService.Reveal(b.outputPath!).catch((e) => showError(errorText(e)));
+            });
+            right.appendChild(openBtn);
+        }
+        row.appendChild(right);
+
+        frag.appendChild(row);
+    }
+
+    list.appendChild(frag);
+    updateActionBar();
 }
 
 async function refreshState() {
     try {
         state = await AppService.State() as AppState;
         renderState();
-        renderSchedule();
-        if (state.lastError) logLine("auth: " + state.lastError);
     } catch (err) {
-        showError(String(err));
+        showError(errorText(err));
     }
 }
 
-function clockLabel(value: string): string {
-    if (!value) return "—";
-    const when = new Date(value);
-    if (Number.isNaN(when.getTime())) return value;
-    return when.toLocaleString();
-}
-
-// setField writes a control value unless the user is editing it, so a pushed
-// scheduler update never overwrites half-typed settings.
-function setField(id: string, value: string) {
-    const el = document.getElementById(id) as HTMLInputElement | null;
-    if (!el || document.activeElement === el) return;
-    if (el.value !== value) el.value = value;
-}
-
-function setCheck(id: string, value: boolean) {
-    const el = document.getElementById(id) as HTMLInputElement | null;
-    if (!el) return;
-    el.checked = value;
-}
-
-function renderSchedule() {
-    const s = sched;
-    const nextValue = $("now-next-run");
-    const detail = $("now-schedule-detail");
-    const settingsNext = $("schedule-next");
-
-    if (!s) {
-        nextValue.textContent = "—";
-        detail.textContent = "Scheduler not reporting yet.";
-        return;
-    }
-
-    if (!s.enabled) {
-        nextValue.textContent = "Automatic runs off";
-        detail.textContent = "Enable a schedule in Settings, or use the headless daemon.";
-    } else if (s.running) {
-        nextValue.textContent = "Running now";
-        detail.textContent = s.nextRun ? `Next after this run: ${clockLabel(s.nextRun)}` : "Run in progress.";
-    } else if (s.nextRun) {
-        nextValue.textContent = s.nextIn || clockLabel(s.nextRun);
-        detail.textContent = `Next run ${clockLabel(s.nextRun)}${s.note ? " · " + s.note : ""}`;
-    } else {
-        nextValue.textContent = "Not scheduled";
-        detail.textContent = s.note || "Set a daily time or an interval in Settings.";
-    }
-
-    settingsNext.textContent = s.nextRun
-        ? `Next run: ${clockLabel(s.nextRun)} (${s.nextIn})`
-        : (s.enabled ? "Next run: —" : "Automatic runs are off.");
-
-    $<HTMLInputElement>("set-schedule-enabled").checked = s.enabled;
-    setField("set-schedule-daily", s.dailyAt || "");
-    setField("set-schedule-interval", String(s.intervalHours || 0));
-    setCheck("set-schedule-launch", s.runOnLaunch);
-    setCheck("set-schedule-catchup", s.catchUp);
-
-    if (state) {
-        setCheck("set-close-to-tray", state.closeToTray);
-        setCheck("set-autostart", state.autostart);
-    }
-}
-
-async function refreshSchedule() {
+async function loadBooks() {
     try {
-        sched = await AppService.ScheduleStatus() as ScheduleStatus;
-        renderSchedule();
+        const limit = scope === "recent" ? (state?.recentLimit || 20) : 0;
+        const search = ($<HTMLInputElement>("search").value || "").trim();
+        books = (await AppService.ListBooks(limit, search) as BookRow[] | null) || [];
+        renderBooks();
     } catch (err) {
-        showError(String(err));
+        showError(errorText(err));
+        books = [];
+        renderBooks();
     }
 }
 
-function renderLibrary() {
-    const body = $("library-body");
-    body.innerHTML = "";
-    const q = ($<HTMLInputElement>("search").value || "").toLowerCase().trim();
-    const visible: LibraryRow[] = [];
-    for (const row of rows) {
-        if (q && !(row.title + " " + row.author).toLowerCase().includes(q)) continue;
-        visible.push(row);
-        if (row.delivery === "MultiPartBook" && expanded.has(row.asin)) {
-            const parts = partsCache.get(row.asin);
-            if (parts) visible.push(...parts);
-        }
-    }
-    if (!visible.length) {
-        const tr = document.createElement("tr");
-        const td = document.createElement("td");
-        td.colSpan = 7;
-        td.className = "muted pad";
-        td.textContent = rows.length ? "No matches." : "Database is empty. Use Sync.";
-        tr.appendChild(td);
-        body.appendChild(tr);
-        return;
-    }
-
-    for (const row of visible) {
-        const tr = document.createElement("tr");
-        if (row.parentAsin) tr.className = "part-row";
-
-        const check = document.createElement("td");
-        check.className = "check";
-        const cb = document.createElement("input");
-        cb.type = "checkbox";
-        cb.checked = selected.has(row.asin);
-        cb.disabled = !!row.parentAsin;
-        cb.addEventListener("change", () => {
-            if (cb.checked) selected.add(row.asin);
-            else selected.delete(row.asin);
-        });
-        check.appendChild(cb);
-        tr.appendChild(check);
-
-        const title = document.createElement("td");
-        title.className = "title-cell";
-        if (row.parentAsin) title.classList.add("indent");
-        title.textContent = row.title || row.asin;
-        tr.appendChild(title);
-
-        const author = document.createElement("td");
-        author.textContent = row.author || "—";
-        author.className = "muted";
-        tr.appendChild(author);
-
-        const type = document.createElement("td");
-        type.textContent = deliveryLabel(row.delivery);
-        type.className = "muted";
-        tr.appendChild(type);
-
-        const len = document.createElement("td");
-        len.textContent = row.runtimeMin ? `${Math.round(row.runtimeMin / 60)}h ${row.runtimeMin % 60}m` : "—";
-        len.className = "mono small";
-        tr.appendChild(len);
-
-        const status = document.createElement("td");
-        status.appendChild(badge(row.status || "new"));
-        tr.appendChild(status);
-
-        const action = document.createElement("td");
-        action.className = "row-actions";
-        if (row.delivery === "MultiPartBook" && !row.parentAsin) {
-            const b = document.createElement("button");
-            b.className = "mini";
-            b.textContent = expanded.has(row.asin) ? "Hide parts" : "Parts";
-            b.addEventListener("click", () => toggleParts(row.asin));
-            action.appendChild(b);
-        }
-        if (row.path) {
-            const b = document.createElement("button");
-            b.className = "mini";
-            b.textContent = "Open";
-            b.addEventListener("click", () => AppService.Reveal(row.path!).catch((e) => showError(String(e))));
-            action.appendChild(b);
-        }
-        tr.appendChild(action);
-        body.appendChild(tr);
-    }
-}
-
-async function toggleParts(asin: string) {
-    if (expanded.has(asin)) {
-        expanded.delete(asin);
-        renderLibrary();
-        return;
-    }
-    try {
-        const parts = await AppService.ListParts(asin) as LibraryRow[] | null;
-        partsCache.set(asin, parts || []);
-        expanded.add(asin);
-        renderLibrary();
-    } catch (err) {
-        showError(String(err));
-    }
-}
-
-async function loadLibrary() {
-    try {
-        rows = (await AppService.ListLibrary() as LibraryRow[] | null) || [];
-        setText("library-count", String(rows.length));
-        renderLibrary();
-    } catch (err) {
-        showError(String(err));
-        rows = [];
-        renderLibrary();
-    }
-}
-
-async function startRun(asins: string[], all: boolean, dryRun: boolean) {
+async function syncLibrary(full: boolean): Promise<SyncResult | null> {
+    if (syncing) return null;
     showError("");
-    if (all && !dryRun && !window.confirm("Run the whole database? Titles already in the library are skipped.")) {
-        return;
+    syncing = true;
+    const refreshBtn = $<HTMLButtonElement>("refresh-books");
+    const syncAllBtn = $<HTMLButtonElement>("sync-all");
+    refreshBtn.disabled = true;
+    refreshBtn.textContent = full ? "Syncing all…" : "Refreshing…";
+    syncAllBtn.disabled = true;
+    if (full) {
+        syncAllBtn.textContent = "Syncing full library…";
     }
+    renderState();
     try {
-        await AppService.Run(asins, all, dryRun, "");
+        const res = (full ? await AppService.SyncAll() : await AppService.SyncRecent()) as SyncResult;
+        logLine(full
+            ? `full sync: ${res.fetched} fetched, ${res.new} new`
+            : `refreshed recent books: ${res.fetched} fetched, ${res.new} new`);
         await refreshState();
+        await loadBooks();
+        return res;
     } catch (err) {
-        showError(String(err));
+        showError(errorText(err));
+        return null;
+    } finally {
+        syncing = false;
+        refreshBtn.textContent = "Refresh";
+        syncAllBtn.textContent = "Sync full library";
+        if (state) {
+            renderState();
+        } else {
+            refreshBtn.disabled = true;
+            syncAllBtn.disabled = true;
+            $<HTMLButtonElement>("empty-refresh").disabled = true;
+        }
     }
 }
 
-async function doSync() {
+async function refreshFromAudible() {
+    await syncLibrary(scope === "all");
+}
+
+async function refreshNamingPreview() {
     try {
-        const res = await AppService.Sync(false) as SyncResult;
-        logLine(`sync: ${res.fetched} fetched, ${res.new} new`);
-        await refreshState();
-        await loadLibrary();
-    } catch (err) {
-        showError(String(err));
+        const tmpl = $<HTMLInputElement>("set-naming").value;
+        const preview = await AppService.PreviewNaming("Brandon Sanderson", "Mistborn", "Mistborn", "1", tmpl);
+        setText("naming-preview", preview);
+    } catch {
+        // ignore
     }
 }
 
-async function doReconcile() {
-    try {
-        const res = await AppService.Reconcile();
-        logLine(`reconcile: ${res.scanned} scanned, ${res.linked} linked, ${res.unmatched} unmatched, ${res.missing} missing`);
-        await refreshState();
-        await loadLibrary();
-    } catch (err) {
-        showError(String(err));
-    }
+function navigate(view: "books" | "settings") {
+    currentView = view;
+    $("view-books").hidden = view !== "books";
+    $("view-settings").hidden = view !== "settings";
+    $("nav-settings").classList.toggle("btn-primary", view === "settings");
+    $("nav-settings").classList.toggle("btn-ghost", view !== "settings");
+    if (view === "settings") void refreshNamingPreview();
 }
 
-// --- First-run welcome / sign-in ---------------------------------------------
+// --- Welcome / Sign-in ----------------------------------------------------
 
-// showWelcome is the one sign-in screen in the app. It runs as the whole window
-// on first launch and as a re-entry point from the Auth card and Settings.
 function showWelcome(mode: "first-run" | "reauth") {
+    inAppSwitchToBrowser = false;
     setWelcomeStep("start");
     setWelcomeStatus("");
+    $<HTMLButtonElement>("welcome-signin").disabled = false;
+    $<HTMLButtonElement>("welcome-finish").disabled = false;
+    $<HTMLButtonElement>("welcome-sync").disabled = false;
     $<HTMLTextAreaElement>("welcome-response").value = "";
     $("welcome-close").hidden = mode === "first-run";
+    const supportsInApp = !!state?.inAppLoginSupported;
+    $("welcome-signin-browser").hidden = !supportsInApp;
+    setText(
+        "welcome-signin-hint",
+        supportsInApp
+            ? "Opens a private Amazon sign-in window inside Audiliberate. Session cookies are cleared as soon as sign-in finishes."
+            : "A browser window opens on Amazon. Nothing downloads until you pick books.",
+    );
     setText("welcome-title", mode === "first-run"
-        ? "Your Audible library, one tidy M4B per book."
+        ? "Your Audible books, converted to M4B."
         : "Reconnect your Audible account");
     if (state) {
-        setText("welcome-library", state.libraryDir || "your library folder");
+        setText("welcome-library", state.libraryDir || "~/Audiobooks");
         setText("welcome-notice", state.notice || "");
         $("welcome-notice").hidden = !state.notice;
     }
     $("welcome").hidden = false;
-    hideShell(true);
+    ($(".app-shell") as HTMLElement).hidden = true;
     $<HTMLButtonElement>("welcome-signin").focus();
 }
 
 function hideWelcome() {
     $("welcome").hidden = true;
-    hideShell(false);
+    ($(".app-shell") as HTMLElement).hidden = false;
 }
 
-function hideShell(hidden: boolean) {
-    const shell = document.querySelector(".shell") as HTMLElement | null;
-    if (shell) shell.hidden = hidden;
-}
-
-function setWelcomeStep(step: "start" | "paste" | "done") {
+function setWelcomeStep(step: "start" | "inapp" | "paste" | "done") {
     $("welcome-step-start").hidden = step !== "start";
+    $("welcome-step-inapp").hidden = step !== "inapp";
     $("welcome-step-paste").hidden = step !== "paste";
     $("welcome-step-done").hidden = step !== "done";
 }
@@ -440,24 +544,18 @@ function hasAuthorizationCode(text: string): boolean {
     return /openid\.oa2\.authorization_code=/i.test(text || "");
 }
 
-// signInURLProblem mirrors the Go-side validation so the user gets the fix
-// before a network round-trip. It returns "" for an acceptable paste.
 function signInURLProblem(raw: string): string {
     const text = (raw || "").trim();
-    if (!text) {
-        return "Paste the address-bar URL from the Amazon page first.";
-    }
+    if (!text) return "Paste the address-bar URL from the Amazon page first.";
     if (!looksLikeMaplanding(text)) {
-        return "That doesn't look like the Amazon sign-in page. After you sign in, the browser stops on an amazon.com/ap/maplanding address — copy that whole address-bar URL.";
+        return "That doesn't look like the Amazon sign-in page. Copy the amazon.com/ap/maplanding URL.";
     }
     if (!hasAuthorizationCode(text)) {
-        return "That sign-in link has expired or was already used. Choose Start over, sign in again, and paste the new URL.";
+        return "That sign-in link has expired or was already used. Choose Start over and try again.";
     }
     return "";
 }
 
-// prefillFromClipboard uses the Wails runtime clipboard (no extra dependency)
-// and only when the text already looks like a finished sign-in URL.
 async function prefillFromClipboard() {
     const field = $<HTMLTextAreaElement>("welcome-response");
     if (field.value.trim()) return;
@@ -467,11 +565,11 @@ async function prefillFromClipboard() {
         field.value = text.trim();
         setWelcomeStatus("Filled in from your clipboard. Press Finish sign-in.", "ok");
     } catch {
-        // No clipboard access (or a plain browser during development): skip.
+        // ignore
     }
 }
 
-async function startWelcomeSignIn() {
+async function startExternalSignIn() {
     const button = $<HTMLButtonElement>("welcome-signin");
     const marketplace = $<HTMLSelectElement>("welcome-marketplace").value || state?.marketplace || "us";
     button.disabled = true;
@@ -492,11 +590,46 @@ async function startWelcomeSignIn() {
                 "ok",
             );
         } catch {
-            setWelcomeStatus("Couldn't open your browser automatically. Copy the address below into any browser, then come back.", "error");
+            setWelcomeStatus("Couldn't open your browser automatically. Copy the address below into any browser.", "error");
         }
     } catch (err) {
         setWelcomeStatus("Couldn't start sign-in: " + errorText(err), "error");
         button.disabled = false;
+    }
+}
+
+async function startInAppSignIn() {
+    if (!state?.inAppLoginSupported) {
+        await startExternalSignIn();
+        return;
+    }
+    const button = $<HTMLButtonElement>("welcome-signin");
+    const marketplace = $<HTMLSelectElement>("welcome-marketplace").value || state?.marketplace || "us";
+    button.disabled = true;
+    inAppSwitchToBrowser = false;
+    setWelcomeStep("inapp");
+    setWelcomeStatus("Waiting for Amazon sign-in…", "busy");
+    try {
+        const name = await AppService.SignInInApp(marketplace);
+        setWelcomeStatus("");
+        setText("welcome-name", name || "your account");
+        setWelcomeStep("done");
+        await refreshState();
+        await loadBooks();
+        $<HTMLButtonElement>("welcome-sync").focus();
+    } catch (err) {
+        const msg = errorText(err);
+        if (inAppSwitchToBrowser) {
+            inAppSwitchToBrowser = false;
+            return;
+        }
+        setWelcomeStep("start");
+        button.disabled = false;
+        if (/cancel/i.test(msg)) {
+            setWelcomeStatus("Sign-in cancelled.", "ok");
+        } else {
+            setWelcomeStatus(msg || "Sign-in did not complete. You can try again or use your default browser.", "error");
+        }
     }
 }
 
@@ -519,11 +652,8 @@ async function finishWelcomeSignIn() {
         setWelcomeStatus("");
         setText("welcome-name", name || "your account");
         setWelcomeStep("done");
-        // Auth now exists: refresh everything so the normal UI is immediately
-        // usable, with books and the next run already populated.
         await refreshState();
-        await loadLibrary();
-        await refreshSchedule();
+        await loadBooks();
         $<HTMLButtonElement>("welcome-sync").focus();
     } catch (err) {
         setWelcomeStatus(errorText(err), "error");
@@ -532,41 +662,31 @@ async function finishWelcomeSignIn() {
     }
 }
 
-// completeWelcome leaves the welcome screen with the main UI ready to use.
 async function completeWelcome() {
     await refreshState();
-    await refreshSchedule();
-    await loadLibrary();
+    await loadBooks();
     hideWelcome();
-    navigate("now");
+    navigate("books");
 }
 
 async function syncFromWelcome() {
     const button = $<HTMLButtonElement>("welcome-sync");
     button.disabled = true;
-    setText("welcome-sync-status", "Syncing your library…");
+    setText("welcome-sync-status", "Loading your recent 20 books…");
     $("welcome-sync-status").hidden = false;
     $("welcome-sync-status").className = "welcome-status is-busy";
     try {
-        const res = await AppService.Sync(false) as SyncResult;
-        logLine(`sync: ${res.fetched} fetched, ${res.new} new`);
+        const res = await AppService.SyncRecent() as SyncResult;
+        logLine(`loaded recent books: ${res.fetched} fetched, ${res.new} new`);
         await completeWelcome();
     } catch (err) {
-        setText("welcome-sync-status", "Couldn't sync yet: " + errorText(err));
+        setText("welcome-sync-status", "Couldn't load books yet: " + errorText(err));
         $("welcome-sync-status").className = "welcome-status is-error";
         button.disabled = false;
     }
 }
 
-function navigate(view: string) {
-    for (const item of document.querySelectorAll<HTMLButtonElement>(".nav-item")) {
-        item.classList.toggle("is-active", item.dataset.view === view);
-    }
-    for (const section of ["now", "library", "settings"]) {
-        $("view-" + section).hidden = section !== view;
-    }
-    if (view === "library" && rows.length === 0) loadLibrary();
-}
+// --- Boot -----------------------------------------------------------------
 
 async function boot() {
     try {
@@ -575,40 +695,137 @@ async function boot() {
     } catch {
         // ignore
     }
+
     await refreshState();
-    await refreshSchedule();
-    await loadLibrary();
+    await loadBooks();
 
-    for (const item of document.querySelectorAll<HTMLButtonElement>(".nav-item")) {
-        item.addEventListener("click", () => {
-            const view = item.dataset.view;
-            if (view) navigate(view);
-        });
-    }
+    $("scope-recent").addEventListener("click", () => {
+        scope = "recent";
+        $("scope-recent").classList.add("is-active");
+        $("scope-all").classList.remove("is-active");
+        renderState();
+        void loadBooks();
+    });
+    $("scope-all").addEventListener("click", async () => {
+        scope = "all";
+        $("scope-all").classList.add("is-active");
+        $("scope-recent").classList.remove("is-active");
+        renderState();
+        await loadBooks();
+        if (state?.authOk && !state?.fullSynced && !syncing) {
+            await syncLibrary(true);
+        }
+    });
 
-    // One sign-in UI: the welcome screen. It is the whole window on first run
-    // and the same guided flow when reconnecting later.
-    $("welcome-signin").addEventListener("click", startWelcomeSignIn);
+    $("search").addEventListener("input", () => void loadBooks());
+    $("refresh-books").addEventListener("click", refreshFromAudible);
+    $("empty-refresh").addEventListener("click", refreshFromAudible);
+    $("account-btn").addEventListener("click", () => showWelcome("reauth"));
+    $("nav-settings").addEventListener("click", () => navigate(currentView === "settings" ? "books" : "settings"));
+    $("back-to-books").addEventListener("click", () => navigate("books"));
+
+    $("select-all").addEventListener("click", () => {
+        for (const b of books) selected.add(b.asin);
+        renderBooks();
+    });
+    $("clear-selection").addEventListener("click", () => {
+        selected.clear();
+        renderBooks();
+    });
+
+    $("btn-download").addEventListener("click", async () => {
+        showError("");
+        const asins = eligibleASINs(canDownload);
+        if (!asins.length) return;
+        try {
+            await AppService.DownloadBooks(asins);
+        } catch (err) {
+            showError(errorText(err));
+        }
+    });
+    $("btn-convert").addEventListener("click", async () => {
+        showError("");
+        const asins = eligibleASINs(canConvert);
+        if (!asins.length) return;
+        try {
+            await AppService.ConvertBooks(asins);
+        } catch (err) {
+            showError(errorText(err));
+        }
+    });
+    $("btn-move").addEventListener("click", async () => {
+        showError("");
+        const asins = eligibleASINs(canMove);
+        if (!asins.length) return;
+        try {
+            await AppService.MoveBooks(asins, state?.libraryDir || "");
+        } catch (err) {
+            showError(errorText(err));
+        }
+    });
+    $("btn-choose-dest").addEventListener("click", async () => {
+        try {
+            const path = await AppService.ChooseLibraryDir();
+            if (path) {
+                await refreshState();
+            }
+        } catch (err) {
+            showError(errorText(err));
+        }
+    });
+    $("btn-stop").addEventListener("click", () => {
+        AppService.Stop().catch((e) => showError(errorText(e)));
+    });
+
+    const toggleLog = () => {
+        logExpanded = !logExpanded;
+        $("log").hidden = !logExpanded;
+        $("log-toggle").setAttribute("aria-expanded", String(logExpanded));
+        setText("log-expand-btn", logExpanded ? "Hide log" : "Show log");
+    };
+    $("log-toggle").addEventListener("click", toggleLog);
+    $("log-expand-btn").addEventListener("click", toggleLog);
+    $("clear-log").addEventListener("click", () => {
+        $("log").textContent = "";
+        setText("log-latest", "Log cleared.");
+    });
+
+    // Welcome listeners
+    $("welcome-signin").addEventListener("click", () => void startInAppSignIn());
+    $("welcome-signin-browser").addEventListener("click", () => void startExternalSignIn());
+    $("welcome-cancel-inapp").addEventListener("click", () => {
+        void AppService.CancelLogin().catch(() => {});
+    });
+    $("welcome-switch-browser").addEventListener("click", async () => {
+        inAppSwitchToBrowser = true;
+        await AppService.CancelLogin().catch(() => {});
+        await startExternalSignIn();
+    });
     $("welcome-finish").addEventListener("click", finishWelcomeSignIn);
     $("welcome-restart").addEventListener("click", () => {
         $<HTMLTextAreaElement>("welcome-response").value = "";
         setWelcomeStatus("Getting a fresh Amazon sign-in link…", "busy");
-        startWelcomeSignIn();
+        void startExternalSignIn();
     });
     $("welcome-sync").addEventListener("click", syncFromWelcome);
     $("welcome-skip").addEventListener("click", completeWelcome);
-    $("welcome-close").addEventListener("click", hideWelcome);
+    $("welcome-close").addEventListener("click", () => {
+        void AppService.CancelLogin().catch(() => {});
+        hideWelcome();
+    });
     $("welcome-url").addEventListener("click", (ev) => {
         ev.preventDefault();
-        if (loginURL) AppService.OpenURL(loginURL).catch(() => {
-            setWelcomeStatus("Couldn't open your browser. Copy the address below into any browser.", "error");
-        });
+        if (loginURL) {
+            AppService.OpenURL(loginURL).catch(() => {
+                setWelcomeStatus("Couldn't open your browser. Copy the address below into any browser.", "error");
+            });
+        }
     });
     $("welcome-response").addEventListener("keydown", (ev) => {
-        const key = (ev as KeyboardEvent);
+        const key = ev as KeyboardEvent;
         if (key.key === "Enter" && !key.shiftKey) {
             ev.preventDefault();
-            finishWelcomeSignIn();
+            void finishWelcomeSignIn();
         }
     });
     $("welcome-import").addEventListener("click", async () => {
@@ -620,56 +837,47 @@ async function boot() {
             setText("welcome-name", name || "your account");
             setWelcomeStep("done");
             await refreshState();
-            await loadLibrary();
-            await refreshSchedule();
+            await loadBooks();
         } catch (err) {
             setWelcomeStatus("Couldn't import that file: " + errorText(err), "error");
         }
     });
-    $("auth-signin").addEventListener("click", () => showWelcome("reauth"));
+
+    // Settings listeners
     $("settings-signin").addEventListener("click", () => showWelcome("reauth"));
-
-    $("run-all").addEventListener("click", () => startRun([], true, false));
-    $("dry-run").addEventListener("click", () => startRun([], true, true));
-    $("stop").addEventListener("click", () => AppService.Stop().catch((e) => showError(String(e))));
-    $("sync").addEventListener("click", doSync);
-    $("sync-library").addEventListener("click", doSync);
-    $("reconcile").addEventListener("click", doReconcile);
-    $("refresh-library").addEventListener("click", loadLibrary);
-    $("search").addEventListener("input", renderLibrary);
-    $("clear-log").addEventListener("click", () => {
-        $("log").textContent = "";
-    });
-    $("download-selected").addEventListener("click", () => {
-        if (!selected.size) {
-            showError("Select at least one title first.");
-            return;
-        }
-        startRun([...selected], false, false);
-    });
-
     $("import-auth").addEventListener("click", async () => {
         const path = await AppService.ChooseAuthFile();
         if (!path) return;
         try {
             const name = await AppService.ImportAuth(path, $<HTMLSelectElement>("set-marketplace").value);
-            setText("settings-status", "Imported: " + name);
+            setText("settings-status", "Imported: " + (name || "connected"));
             await refreshState();
-            await loadLibrary();
+            await loadBooks();
         } catch (err) {
-            setText("settings-status", String(err));
+            setText("settings-status", errorText(err));
         }
     });
-
+    $("sync-all").addEventListener("click", async () => {
+        const res = await syncLibrary(true);
+        if (res) {
+            setText("settings-status", `Full sync: ${res.fetched} fetched, ${res.new} new.`);
+        }
+    });
     $("browse-library").addEventListener("click", async () => {
         const path = await AppService.ChooseLibraryDir();
-        if (path) $<HTMLInputElement>("set-library").value = path;
+        if (path) {
+            $<HTMLInputElement>("set-library").value = path;
+            await refreshState();
+        }
     });
     $("browse-work").addEventListener("click", async () => {
         const path = await AppService.ChooseWorkDir();
-        if (path) $<HTMLInputElement>("set-work").value = path;
+        if (path) {
+            $<HTMLInputElement>("set-work").value = path;
+            await refreshState();
+        }
     });
-
+    $("set-naming").addEventListener("input", () => void refreshNamingPreview());
     $("settings-form").addEventListener("submit", async (ev) => {
         ev.preventDefault();
         try {
@@ -679,102 +887,80 @@ async function boot() {
                 $<HTMLSelectElement>("set-prefer").value,
                 $<HTMLSelectElement>("set-marketplace").value,
                 $<HTMLInputElement>("set-naming").value,
+                $<HTMLInputElement>("set-keep-source").checked,
             );
             setText("settings-status", "Saved.");
             await refreshState();
-            await loadLibrary();
         } catch (err) {
-            setText("settings-status", String(err));
+            setText("settings-status", errorText(err));
         }
     });
-
-    $("schedule-form").addEventListener("submit", async (ev) => {
-        ev.preventDefault();
-        const enabled = $<HTMLInputElement>("set-schedule-enabled").checked;
-        const daily = $<HTMLInputElement>("set-schedule-daily").value.trim();
-        const interval = Number.parseInt($<HTMLInputElement>("set-schedule-interval").value || "0", 10);
+    $("reconcile").addEventListener("click", async () => {
         try {
-            sched = await AppService.SaveSchedule(
-                enabled,
-                daily,
-                Number.isNaN(interval) ? 0 : interval,
-                $<HTMLInputElement>("set-schedule-launch").checked,
-                $<HTMLInputElement>("set-schedule-catchup").checked,
-            ) as ScheduleStatus;
-            renderSchedule();
-            setText("schedule-status", "Saved.");
-        } catch (err) {
-            setText("schedule-status", String(err));
-        }
-    });
-
-    $("schedule-run-now").addEventListener("click", async () => {
-        try {
-            await AppService.RunScheduled();
+            const res = await AppService.Reconcile();
+            const msg = `${res.scanned} scanned, ${res.linked} linked, ${res.unmatched} unmatched, ${res.missing} missing`;
+            setText("reconcile-status", msg);
+            logLine("reconcile: " + msg);
             await refreshState();
-            await refreshSchedule();
+            await loadBooks();
         } catch (err) {
-            setText("schedule-status", String(err));
+            setText("reconcile-status", errorText(err));
         }
     });
 
-    $("set-close-to-tray").addEventListener("change", async (ev) => {
-        const checked = (ev.target as HTMLInputElement).checked;
-        try {
-            await AppService.SetCloseToTray(checked);
-            setText("desktop-status", checked ? "Closing the window keeps Audiliberate running in the tray." : "Closing the window quits.");
-            if (state) state.closeToTray = checked;
-        } catch (err) {
-            setText("desktop-status", String(err));
-            await refreshState();
+    // Live stage events
+    Events.On("stage:log", (event) => logLine(String(event.data ?? "")));
+    Events.On("stage:start", (event) => {
+        const d = event.data as { stage: string; total: number };
+        if (!d) return;
+        if (state) {
+            state.running = true;
+            state.activeStage = d.stage;
         }
+        $("progress-bar").style.width = "0%";
+        setText("progress-title", `${d.stage[0].toUpperCase() + d.stage.slice(1)}ing…`);
+        setText("progress-detail", `0 / ${d.total}`);
+        updateActionBar();
     });
-
-    $("set-autostart").addEventListener("change", async (ev) => {
-        const checked = (ev.target as HTMLInputElement).checked;
-        try {
-            const actual = await AppService.SetAutostart(checked) as boolean;
-            setText("desktop-status", actual ? "Starts at login, hidden in the tray." : "Autostart disabled.");
-            if (state) state.autostart = actual;
-            $<HTMLInputElement>("set-autostart").checked = actual;
-        } catch (err) {
-            setText("desktop-status", "Autostart unavailable: " + String(err));
-            await refreshState();
-        }
-    });
-
-    Events.On("run:log", (event) => logLine(String(event.data ?? "")));
-    Events.On("run:progress", (event) => {
-        const p = event.data as { current: number; total: number; title: string };
+    Events.On("stage:progress", (event) => {
+        const p = event.data as StageProgress;
         if (!p) return;
-        $("progress-title").textContent = p.title;
-        setText("progress-count", `${p.current} / ${p.total}`);
-        $("progress-bar").style.width = `${Math.round((p.current / Math.max(1, p.total)) * 100)}%`;
+        const label = p.stage[0].toUpperCase() + p.stage.slice(1);
+        setText("progress-title", `${label}: ${p.title}`);
+        if (p.bytesTotal > 0) {
+            const pct = Math.round((p.bytesDone / p.bytesTotal) * 100);
+            setText("progress-detail", `${p.current}/${p.total} · ${formatBytesMB(p.bytesDone)} / ${formatBytesMB(p.bytesTotal)} (${pct}%)`);
+            const overall = ((p.current - 1) + p.bytesDone / p.bytesTotal) / Math.max(1, p.total);
+            $("progress-bar").style.width = `${Math.round(overall * 100)}%`;
+        } else {
+            setText("progress-detail", `${p.current} / ${p.total}`);
+            $("progress-bar").style.width = `${Math.round((p.current / Math.max(1, p.total)) * 100)}%`;
+        }
     });
-    Events.On("schedule:next", (event) => {
-        const next = event.data as ScheduleStatus;
-        if (!next) return;
-        sched = next;
-        renderSchedule();
+    Events.On("stage:book", (event) => {
+        const updated = event.data as BookRow;
+        if (!updated?.asin) return;
+        const idx = books.findIndex((b) => b.asin === updated.asin);
+        if (idx >= 0) {
+            books[idx] = updated;
+            renderBooks();
+        }
     });
-    Events.On("schedule:fired", (event) => {
-        const fired = event.data as { at: string } | null;
-        logLine(`scheduler: automatic run started${fired?.at ? " at " + new Date(fired.at).toLocaleString() : ""}`);
-        refreshSchedule();
-    });
-    Events.On("run:done", (event) => {
-        const s = event.data as RunSummary;
-        setText("progress-title", s.error ? "Stopped with error" : "Run complete");
-        setText("progress-count", `${s.done} done · ${s.skipped} skipped · ${s.failed} failed`);
+    Events.On("stage:done", (event) => {
+        const sum = event.data as StageSummary;
+        if (state) {
+            state.running = false;
+            state.activeStage = "";
+        }
         $("progress-bar").style.width = "100%";
-        if (s.error) showError(s.error);
-        refreshState();
-        refreshSchedule();
-        loadLibrary();
+        if (sum?.error) {
+            showError(sum.error);
+        }
+        logLine(`${sum?.stage || "stage"} complete: ${sum?.done || 0} done, ${sum?.skipped || 0} skipped, ${sum?.failed || 0} failed`);
+        void refreshState();
+        void loadBooks();
     });
 
-    // Decide the first screen once, with state already loaded: no device in the
-    // database means the welcome screen *is* the app, not a buried card.
     if (state?.firstRun) {
         showWelcome("first-run");
     } else if (state?.notice) {

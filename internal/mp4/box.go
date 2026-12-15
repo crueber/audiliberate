@@ -62,6 +62,7 @@ var containers = map[string]bool{
 	"stbl": true, "udta": true, "dinf": true, "edts": true,
 	"tref": true, "gmhd": true, "ilst": true, "mvex": true,
 	"moof": true, "traf": true, "mfra": true, "wave": true,
+	"sinf": true, "schi": true,
 }
 
 // childOffset returns how many bytes of a container payload precede its
@@ -72,19 +73,24 @@ func childOffset(typ string) int64 {
 		return 4 // version/flags
 	case "stsd":
 		return 8 // version/flags + entry count
-	case "aavd", "mp4a", "enca", "avc1", "hvc1":
+	case "aavd", "mp4a", "enca", "ec-3", "ac-4", "ac-3", "opus", "flac", "alac", "avc1", "hvc1":
 		return 28 // audio/video sample entry fixed fields
 	default:
 		return 0
 	}
 }
 
+const maxBoxDepth = 32
+
 // Parse parses the top-level boxes in data.
 func Parse(data []byte) ([]*Box, error) {
-	return parseBoxes(data, 0, int64(len(data)))
+	return parseBoxes(data, 0, int64(len(data)), 0)
 }
 
-func parseBoxes(data []byte, start, end int64) ([]*Box, error) {
+func parseBoxes(data []byte, start, end int64, depth int) ([]*Box, error) {
+	if depth > maxBoxDepth {
+		return nil, fmt.Errorf("mp4: box nesting exceeds %d levels", maxBoxDepth)
+	}
 	var out []*Box
 	for off := start; off+8 <= end; {
 		size := int64(binary.BigEndian.Uint32(data[off : off+4]))
@@ -94,12 +100,16 @@ func parseBoxes(data []byte, start, end int64) ([]*Box, error) {
 			if off+16 > end {
 				return nil, fmt.Errorf("mp4: truncated 64-bit box at %d", off)
 			}
-			size = int64(binary.BigEndian.Uint64(data[off+8 : off+16]))
+			u := binary.BigEndian.Uint64(data[off+8 : off+16])
+			if u > uint64(end-off) {
+				return nil, fmt.Errorf("mp4: bad 64-bit box %q at %d (size %d, avail %d)", typ, off, u, end-off)
+			}
+			size = int64(u)
 			header = 16
 		} else if size == 0 {
 			size = end - off
 		}
-		if size < header || off+size > end {
+		if size < header || size > end-off {
 			return nil, fmt.Errorf("mp4: bad box %q at %d (size %d, end %d)", typ, off, size, end)
 		}
 
@@ -107,7 +117,7 @@ func parseBoxes(data []byte, start, end int64) ([]*Box, error) {
 		childStart := off + header + childOffset(typ)
 		if containers[typ] || childOffset(typ) != 0 {
 			if childStart < off+size {
-				children, err := parseBoxes(data, childStart, off+size)
+				children, err := parseBoxes(data, childStart, off+size, depth+1)
 				if err != nil {
 					return nil, err
 				}
@@ -126,7 +136,7 @@ func BoxChildren(data []byte, b *Box) ([]*Box, error) {
 	if b == nil {
 		return nil, nil
 	}
-	return parseBoxes(data, b.Offset+b.Header, b.End())
+	return parseBoxes(data, b.Offset+b.Header, b.End(), 0)
 }
 
 // Top returns the first top-level box with the given type.

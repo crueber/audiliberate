@@ -10,10 +10,10 @@ import (
 
 // ReconcileResult summarizes a library scan.
 type ReconcileResult struct {
-	Scanned   int
-	Linked    int
-	Unmatched int
-	Missing   int
+	Scanned   int `json:"scanned"`
+	Linked    int `json:"linked"`
+	Unmatched int `json:"unmatched"`
+	Missing   int `json:"missing"`
 }
 
 // Reconcile links existing .m4b files to DB records by embedded ASIN or by

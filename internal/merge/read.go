@@ -76,10 +76,12 @@ func openPart(path string) (*part, error) {
 		f.Close()
 		return nil, fmt.Errorf("merge: %s: no audio samples", path)
 	}
-	p.samples, err = p.audio.GetSampleData(1, uint32(n))
-	if err != nil {
-		f.Close()
-		return nil, fmt.Errorf("merge: %s: %w", path, err)
+	if p.stbl.Stts == nil {
+		p.samples, err = p.audio.GetSampleData(1, uint32(n))
+		if err != nil {
+			f.Close()
+			return nil, fmt.Errorf("merge: %s: %w", path, err)
+		}
 	}
 	for i := 1; i <= n; i++ {
 		p.audioBytes += uint64(p.stbl.Stsz.GetSampleSize(i))

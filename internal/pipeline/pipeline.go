@@ -3,13 +3,16 @@
 package pipeline
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,6 +21,7 @@ import (
 	"audiliberate/internal/audible"
 	"audiliberate/internal/decrypt"
 	"audiliberate/internal/merge"
+	"audiliberate/internal/mp4"
 	"audiliberate/internal/store"
 )
 
@@ -36,8 +40,11 @@ type Config struct {
 	// and always downloads and merges the child AudioParts. It exists for
 	// diagnostics and tests; there is intentionally no CLI flag for it.
 	ForceParts bool
-	Store      *store.Store
-	Auth       *audible.Auth
+	// LocalOnly skips requiring Audible auth when constructing a Pipeline for
+	// offline Convert (AAXC) or Move operations.
+	LocalOnly bool
+	Store     *store.Store
+	Auth      *audible.Auth
 }
 
 // DefaultConfig returns sensible per-user paths.
@@ -90,11 +97,11 @@ func New(cfg Config) (*Pipeline, error) {
 	var err error
 	if auth == nil && cfg.Store != nil {
 		auth, err = cfg.Store.Auth()
-		if err != nil {
+		if err != nil && !cfg.LocalOnly {
 			return nil, err
 		}
 	}
-	if auth == nil {
+	if auth == nil && !cfg.LocalOnly {
 		if cfg.AuthFile == "" {
 			return nil, fmt.Errorf("pipeline: no auth source")
 		}
@@ -103,19 +110,24 @@ func New(cfg Config) (*Pipeline, error) {
 			return nil, err
 		}
 	}
-	if cfg.Store != nil {
+	if auth != nil && cfg.Store != nil && auth.OnChange == nil {
+		mp := cfg.Marketplace
 		auth.OnChange = func(updated audible.AuthFile) {
-			_ = cfg.Store.SaveAuth(&updated, cfg.Marketplace)
+			_ = cfg.Store.SaveAuth(&updated, mp)
 		}
 	}
 	st, err := LoadState(cfg.StatePath)
 	if err != nil {
 		return nil, err
 	}
+	var client *audible.Client
+	if auth != nil {
+		client = audible.New(auth)
+	}
 	return &Pipeline{
 		Cfg:    cfg,
 		Auth:   auth,
-		Client: audible.New(auth),
+		Client: client,
 		State:  st,
 		Logf:   log.Printf,
 	}, nil
@@ -167,6 +179,11 @@ func (p *Pipeline) Run(ctx context.Context, opts RunOptions) ([]*BookState, erro
 }
 
 func (p *Pipeline) buildTargets(ctx context.Context, opts RunOptions) ([]target, error) {
+	if opts.Since != "" {
+		if _, err := parseSinceCutoff(opts.Since); err != nil {
+			return nil, err
+		}
+	}
 	if p.Cfg.Store != nil {
 		books, err := p.Cfg.Store.ListBooks()
 		if err != nil {
@@ -327,7 +344,17 @@ func (p *Pipeline) process(ctx context.Context, t target, opts RunOptions) *Book
 		return st
 	}
 
+	if !store.ValidASIN(t.item.ASIN) {
+		st.Status = StatusFailed
+		st.Error = fmt.Sprintf("invalid ASIN %q", t.item.ASIN)
+		return st
+	}
 	workDir := filepath.Join(p.Cfg.WorkDir, t.item.ASIN)
+	if err := strictSubpathSafe(p.Cfg.WorkDir, workDir); err != nil {
+		st.Status = StatusFailed
+		st.Error = err.Error()
+		return st
+	}
 	if err := os.MkdirAll(workDir, 0o755); err != nil {
 		st.Status = StatusFailed
 		st.Error = err.Error()
@@ -373,7 +400,10 @@ func (p *Pipeline) tryParent(ctx context.Context, t target, final, workDir strin
 		p.Logf("  whole-book parent is too short (%.1f min vs %d min); falling back to parts", res.Duration/60, t.item.RuntimeLengthMin)
 		return nil
 	}
-	if tagged, mres, merr := p.finalizeM4B(ctx, t.item, m4b, parentWork); merr == nil {
+	if strings.EqualFold(filepath.Ext(m4b), ".mp3") {
+		final = strings.TrimSuffix(final, filepath.Ext(final)) + ".mp3"
+		st.Path = final
+	} else if tagged, mres, merr := p.finalizeM4B(ctx, t.item, m4b, parentWork); merr == nil {
 		m4b = tagged
 		res.OutputSize = mres.Bytes
 		res.Duration = mres.Duration
@@ -386,6 +416,7 @@ func (p *Pipeline) tryParent(ctx context.Context, t target, final, workDir strin
 		p.fail(st, t.item.ASIN, err)
 		return st
 	}
+	pdfFinal := p.copyCompanionPDF(ctx, t.item.PDFURL, final)
 	st.Status = StatusDone
 	st.Mode = string(mode)
 	st.Bytes = res.OutputSize
@@ -394,8 +425,11 @@ func (p *Pipeline) tryParent(ctx context.Context, t target, final, workDir strin
 	st.HasCover = res.HasCover
 	if p.Cfg.Store != nil {
 		_ = p.Cfg.Store.UpdateBookDone(t.item.ASIN, final, string(mode), res.OutputSize, res.Duration, res.Chapters, res.HasCover)
+		if pdfFinal != "" {
+			_ = p.Cfg.Store.UpdateBookPDFOutput(t.item.ASIN, pdfFinal)
+		}
 	}
-	if !p.Cfg.KeepSource {
+	if !p.Cfg.KeepSource && strictSubpathSafe(p.Cfg.WorkDir, workDir) == nil {
 		_ = os.RemoveAll(workDir)
 	}
 	return st
@@ -411,7 +445,10 @@ func (p *Pipeline) processSingle(ctx context.Context, t target, final, workDir s
 		p.fail(st, t.item.ASIN, fmt.Errorf("decoded duration %.1f min is too short for %d min", res.Duration/60, t.item.RuntimeLengthMin))
 		return st
 	}
-	if tagged, mres, merr := p.finalizeM4B(ctx, t.item, m4b, workDir); merr == nil {
+	if strings.EqualFold(filepath.Ext(m4b), ".mp3") {
+		final = strings.TrimSuffix(final, filepath.Ext(final)) + ".mp3"
+		st.Path = final
+	} else if tagged, mres, merr := p.finalizeM4B(ctx, t.item, m4b, workDir); merr == nil {
 		m4b = tagged
 		res.OutputSize = mres.Bytes
 		res.Duration = mres.Duration
@@ -424,6 +461,11 @@ func (p *Pipeline) processSingle(ctx context.Context, t target, final, workDir s
 		p.fail(st, t.item.ASIN, err)
 		return st
 	}
+	pdfURL := t.item.PDFURL
+	if t.parts[0].PDFURL != "" {
+		pdfURL = t.parts[0].PDFURL
+	}
+	pdfFinal := p.copyCompanionPDF(ctx, pdfURL, final)
 	st.Status = StatusDone
 	st.Mode = string(mode)
 	st.Bytes = res.OutputSize
@@ -432,8 +474,11 @@ func (p *Pipeline) processSingle(ctx context.Context, t target, final, workDir s
 	st.HasCover = res.HasCover
 	if p.Cfg.Store != nil {
 		_ = p.Cfg.Store.UpdateBookDone(t.item.ASIN, final, string(mode), res.OutputSize, res.Duration, res.Chapters, res.HasCover)
+		if pdfFinal != "" {
+			_ = p.Cfg.Store.UpdateBookPDFOutput(t.item.ASIN, pdfFinal)
+		}
 	}
-	if !p.Cfg.KeepSource {
+	if !p.Cfg.KeepSource && strictSubpathSafe(p.Cfg.WorkDir, workDir) == nil {
 		_ = os.RemoveAll(workDir)
 	}
 	return st
@@ -445,6 +490,10 @@ func (p *Pipeline) processMultipart(ctx context.Context, t target, final, workDi
 	totalBytes := int64(0)
 	for i := range t.parts {
 		part := &t.parts[i]
+		if !store.ValidASIN(part.ASIN) {
+			p.fail(st, t.item.ASIN, fmt.Errorf("part %d: invalid ASIN %q", i+1, part.ASIN))
+			return st
+		}
 		partWork := filepath.Join(workDir, part.ASIN)
 		p.Logf("  part %d/%d: %s", i+1, len(t.parts), part.ASIN)
 		m4b, res, mode, err := p.fetchWithFallback(ctx, part, partWork)
@@ -474,14 +523,15 @@ func (p *Pipeline) processMultipart(ctx context.Context, t target, final, workDi
 		p.fail(st, t.item.ASIN, err)
 		return st
 	}
-	if mres.Duration <= 0 || mres.Bytes <= 0 {
-		p.fail(st, t.item.ASIN, fmt.Errorf("merged file invalid (duration %.1f, bytes %d)", mres.Duration, mres.Bytes))
+	if mres.Duration <= 0 || mres.Bytes <= 0 || !durationOK(mres.Duration, t.item.RuntimeLengthMin) {
+		p.fail(st, t.item.ASIN, fmt.Errorf("merged file invalid (duration %.1f min vs %d min, bytes %d)", mres.Duration/60, t.item.RuntimeLengthMin, mres.Bytes))
 		return st
 	}
 	if err := atomicCopy(mergedPath, final); err != nil {
 		p.fail(st, t.item.ASIN, err)
 		return st
 	}
+	pdfFinal := p.copyCompanionPDF(ctx, t.item.PDFURL, final)
 	st.Status = StatusDone
 	st.Mode = "merged"
 	st.Bytes = mres.Bytes
@@ -490,8 +540,11 @@ func (p *Pipeline) processMultipart(ctx context.Context, t target, final, workDi
 	st.HasCover = mres.HasCover
 	if p.Cfg.Store != nil {
 		_ = p.Cfg.Store.UpdateBookDone(t.item.ASIN, final, "merged", mres.Bytes, mres.Duration, mres.Chapters, mres.HasCover)
+		if pdfFinal != "" {
+			_ = p.Cfg.Store.UpdateBookPDFOutput(t.item.ASIN, pdfFinal)
+		}
 	}
-	if !p.Cfg.KeepSource {
+	if !p.Cfg.KeepSource && strictSubpathSafe(p.Cfg.WorkDir, workDir) == nil {
 		_ = os.RemoveAll(workDir)
 	}
 	_ = totalDuration
@@ -502,8 +555,13 @@ func (p *Pipeline) processMultipart(ctx context.Context, t target, final, workDi
 // finalizeM4B rewrites a decrypted single/parent file through the metadata
 // pipeline so API tags, cover, chapters, and the ASIN custom atom are present.
 func (p *Pipeline) finalizeM4B(ctx context.Context, item *audible.LibraryItem, src, workDir string) (string, *merge.Result, error) {
+	meta := p.metadataFor(ctx, item)
+	chFile := filepath.Join(workDir, item.ASIN+".chapters.json")
+	if ch := readChaptersFile(chFile); len(ch) > 0 {
+		meta.Chapters = ch
+	}
 	out := filepath.Join(workDir, item.ASIN+".tagged.m4b")
-	res, err := merge.M4B([]string{src}, p.metadataFor(ctx, item), out)
+	res, err := merge.M4B([]string{src}, meta, out)
 	if err != nil {
 		return src, nil, err
 	}
@@ -561,6 +619,62 @@ func (p *Pipeline) fetchAndDecrypt(ctx context.Context, item *audible.LibraryIte
 		if err != nil {
 			return "", nil, err
 		}
+		if len(lic.Chapters) > 0 {
+			_ = writeChaptersFile(filepath.Join(workDir, item.ASIN+".chapters.json"), lic.Chapters)
+		}
+		if lic.PDFURL != "" && item.PDFURL == "" {
+			item.PDFURL = lic.PDFURL
+		}
+		if strings.EqualFold(lic.DRMType, "Mpeg") || (lic.DRMType == "" && len(lic.Key) == 0 && len(lic.IV) == 0) {
+			src := filepath.Join(workDir, item.ASIN+".m4a")
+			if isMP3Codec(lic.Codec) {
+				src = filepath.Join(workDir, item.ASIN+".mp3")
+			}
+			if fi, err := os.Stat(src); err != nil || fi.Size() == 0 || p.Cfg.Overwrite {
+				if _, err := p.Client.DownloadFile(ctx, lic.URL, src); err != nil {
+					return "", nil, err
+				}
+			}
+			if isMP3File(src) {
+				mp3Out := filepath.Join(workDir, item.ASIN+".mp3")
+				if src != mp3Out {
+					_ = os.Rename(src, mp3Out)
+				}
+				fi, err := os.Stat(mp3Out)
+				if err != nil {
+					return "", nil, err
+				}
+				dur := float64(item.RuntimeLengthMin) * 60
+				if dur <= 0 {
+					dur = 1
+				}
+				return mp3Out, &decrypt.Result{
+					Mode:       decrypt.AAXC,
+					AudioType:  "mp3",
+					Samples:    1,
+					Duration:   dur,
+					OutputSize: fi.Size(),
+					Brand:      "MP3",
+				}, nil
+			}
+			info, err := mp4.ReadInfo(src)
+			if err != nil {
+				return "", nil, fmt.Errorf("mpeg inspect: %w", err)
+			}
+			if err := atomicCopy(src, out); err != nil {
+				return "", nil, err
+			}
+			return out, &decrypt.Result{
+				Mode:       decrypt.AAXC,
+				AudioType:  "mp4a",
+				Samples:    info.Samples,
+				Chapters:   info.Chapters,
+				Duration:   info.Duration,
+				HasCover:   info.HasCover,
+				OutputSize: info.Bytes,
+				Brand:      "M4B ",
+			}, nil
+		}
 		if len(lic.Key) != 16 || len(lic.IV) != 16 {
 			return "", nil, fmt.Errorf("license returned no voucher key/iv")
 		}
@@ -574,7 +688,9 @@ func (p *Pipeline) fetchAndDecrypt(ctx context.Context, item *audible.LibraryIte
 			"key": fmt.Sprintf("%x", lic.Key),
 			"iv":  fmt.Sprintf("%x", lic.IV),
 		}, "", "  ")
-		_ = os.WriteFile(src+".voucher.json", vraw, 0o600)
+		if err := os.WriteFile(src+".voucher.json", vraw, 0o600); err != nil {
+			return "", nil, err
+		}
 		res, err := decrypt.File(src, out, decrypt.AAXC, nil, lic.Key, lic.IV)
 		return out, res, err
 
@@ -612,28 +728,36 @@ func (p *Pipeline) fetchAndDecrypt(ctx context.Context, item *audible.LibraryIte
 }
 
 func (p *Pipeline) outputPath(t target) (string, error) {
-	author := t.item.Author()
+	return outputPathForItem(p.Cfg.LibraryDir, p.Cfg.Naming, *t.item)
+}
+
+func outputPathForItem(libraryDir, naming string, item audible.LibraryItem) (string, error) {
+	author := item.Author()
 	if author == "" {
 		author = "Unknown Author"
 	}
-	series, seriesPart := t.item.FirstSeries()
+	series, seriesPart := item.FirstSeries()
 	vars := map[string]string{
 		"author":      author,
-		"title":       t.item.Title,
-		"parentTitle": t.item.Title,
-		"asin":        t.item.ASIN,
+		"title":       item.Title,
+		"parentTitle": item.Title,
+		"asin":        item.ASIN,
 		"series":      series,
 		"seriesPart":  seriesPart,
 	}
-	tmpl := p.Cfg.Naming
+	tmpl := naming
 	if tmpl == "" {
 		tmpl = DefaultNaming
 	}
 	rel := RenderNaming(tmpl, vars)
 	if rel == "" {
-		return "", fmt.Errorf("pipeline: empty output name for %s", t.item.ASIN)
+		return "", fmt.Errorf("pipeline: empty output name for %s", item.ASIN)
 	}
-	return filepath.Join(p.Cfg.LibraryDir, rel), nil
+	final := filepath.Join(libraryDir, rel)
+	if err := strictSubpathSafe(libraryDir, final); err != nil {
+		return "", err
+	}
+	return final, nil
 }
 
 func (p *Pipeline) metadataFor(ctx context.Context, item *audible.LibraryItem) merge.Metadata {
@@ -690,15 +814,147 @@ type coverData struct {
 	Type uint32
 }
 
-func (p *Pipeline) fetchCover(ctx context.Context, url string) *coverData {
-	if url == "" {
+func subpathSafe(base, target string) error {
+	baseAbs, err := filepath.Abs(filepath.Clean(base))
+	if err != nil {
+		return fmt.Errorf("pipeline: invalid base path: %w", err)
+	}
+	targetAbs, err := filepath.Abs(filepath.Clean(target))
+	if err != nil {
+		return fmt.Errorf("pipeline: invalid target path: %w", err)
+	}
+	rel, err := filepath.Rel(baseAbs, targetAbs)
+	if err != nil {
+		return fmt.Errorf("pipeline: path check failed: %w", err)
+	}
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return fmt.Errorf("pipeline: path %q escapes %q", target, base)
+	}
+	return nil
+}
+
+func strictSubpathSafe(base, target string) error {
+	if err := subpathSafe(base, target); err != nil {
+		return err
+	}
+	baseAbs, _ := filepath.Abs(filepath.Clean(base))
+	targetAbs, _ := filepath.Abs(filepath.Clean(target))
+	rel, err := filepath.Rel(baseAbs, targetAbs)
+	if err != nil || rel == "." {
+		return fmt.Errorf("pipeline: path %q must be inside %q", target, base)
+	}
+	return nil
+}
+
+func isLoopbackHostname(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+func isPublicIP(ip net.IP) bool {
+	if ip == nil {
+		return false
+	}
+	return !ip.IsLoopback() &&
+		!ip.IsPrivate() &&
+		!ip.IsLinkLocalUnicast() &&
+		!ip.IsLinkLocalMulticast() &&
+		!ip.IsMulticast() &&
+		!ip.IsUnspecified()
+}
+
+func validateCoverURL(rawURL string, allowLoopback bool) (*url.URL, error) {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || u.Host == "" {
+		return nil, fmt.Errorf("invalid cover URL")
+	}
+	host := u.Hostname()
+	scheme := strings.ToLower(u.Scheme)
+	if isLoopbackHostname(host) {
+		if !allowLoopback {
+			return nil, fmt.Errorf("loopback cover host refused")
+		}
+		if scheme != "http" && scheme != "https" {
+			return nil, fmt.Errorf("unsupported cover scheme")
+		}
+		return u, nil
+	}
+	if scheme != "https" {
+		return nil, fmt.Errorf("non-https cover URL refused")
+	}
+	if ip := net.ParseIP(host); ip != nil && !isPublicIP(ip) {
+		return nil, fmt.Errorf("non-public cover IP refused")
+	}
+	return u, nil
+}
+
+func safePublicHTTPClient(rawURL string, timeout time.Duration) (*http.Client, *url.URL, func(), error) {
+	parsed, err := validateCoverURL(rawURL, true)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	allowLoopback := isLoopbackHostname(parsed.Hostname())
+
+	dialer := &net.Dialer{Timeout: 10 * time.Second}
+	tr := &http.Transport{
+		ResponseHeaderTimeout: 20 * time.Second,
+		DialContext: func(dctx context.Context, network, addr string) (net.Conn, error) {
+			host, port, serr := net.SplitHostPort(addr)
+			if serr != nil {
+				return nil, serr
+			}
+			if isLoopbackHostname(host) {
+				if !allowLoopback {
+					return nil, fmt.Errorf("loopback host refused")
+				}
+				return dialer.DialContext(dctx, network, addr)
+			}
+			ips, lerr := net.DefaultResolver.LookupIPAddr(dctx, host)
+			if lerr != nil || len(ips) == 0 {
+				return nil, fmt.Errorf("DNS resolution failed")
+			}
+			for _, ip := range ips {
+				if !isPublicIP(ip.IP) {
+					return nil, fmt.Errorf("host resolved to non-public IP")
+				}
+			}
+			return dialer.DialContext(dctx, network, net.JoinHostPort(ips[0].IP.String(), port))
+		},
+	}
+
+	client := &http.Client{
+		Timeout:   timeout,
+		Transport: tr,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 5 {
+				return fmt.Errorf("too many redirects")
+			}
+			if _, verr := validateCoverURL(req.URL.String(), false); verr != nil {
+				return verr
+			}
+			return nil
+		},
+	}
+	return client, parsed, tr.CloseIdleConnections, nil
+}
+
+func (p *Pipeline) fetchCover(ctx context.Context, rawURL string) *coverData {
+	if rawURL == "" {
 		return nil
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	client, parsed, cleanup, err := safePublicHTTPClient(rawURL, 30*time.Second)
 	if err != nil {
 		return nil
 	}
-	client := &http.Client{Timeout: 30 * time.Second}
+	defer cleanup()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, parsed.String(), nil)
+	if err != nil {
+		return nil
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil
@@ -708,14 +964,183 @@ func (p *Pipeline) fetchCover(ctx context.Context, url string) *coverData {
 		return nil
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 10<<20))
-	if err != nil || len(data) == 0 {
+	if err != nil || len(data) < 4 {
 		return nil
 	}
-	typ := uint32(13)
-	if strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "png") || strings.HasPrefix(string(data), "\x89PNG") {
-		typ = 14
+	switch {
+	case bytes.HasPrefix(data, []byte{0xff, 0xd8, 0xff}):
+		return &coverData{Data: data, Type: 13}
+	case len(data) >= 8 && bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n")):
+		return &coverData{Data: data, Type: 14}
+	default:
+		return nil
 	}
-	return &coverData{Data: data, Type: typ}
+}
+
+func downloadPDF(ctx context.Context, rawURL, dst string) error {
+	if strings.TrimSpace(rawURL) == "" {
+		return fmt.Errorf("empty PDF URL")
+	}
+	client, parsed, cleanup, err := safePublicHTTPClient(rawURL, 2*time.Minute)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, parsed.String(), nil)
+	if err != nil {
+		return err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("PDF download HTTP %d", resp.StatusCode)
+	}
+
+	const maxPDFSize = 250 << 20
+	limited := io.LimitReader(resp.Body, maxPDFSize+1)
+	var header [5]byte
+	if _, err := io.ReadFull(limited, header[:]); err != nil {
+		return fmt.Errorf("PDF read failed: %w", err)
+	}
+	if string(header[:]) != "%PDF-" {
+		return fmt.Errorf("response is not a valid PDF")
+	}
+
+	dir := filepath.Dir(dst)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	out, err := os.CreateTemp(dir, ".audiliberate-pdf-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmp := out.Name()
+	cleanupTmp := func(e error) error {
+		out.Close()
+		_ = os.Remove(tmp)
+		return e
+	}
+	if err := out.Chmod(0o644); err != nil {
+		return cleanupTmp(err)
+	}
+	if _, err := out.Write(header[:]); err != nil {
+		return cleanupTmp(err)
+	}
+	n, err := io.Copy(out, limited)
+	if err != nil {
+		return cleanupTmp(err)
+	}
+	if n+5 > maxPDFSize {
+		return cleanupTmp(fmt.Errorf("companion PDF exceeds %d MB limit", maxPDFSize>>20))
+	}
+	if err := out.Sync(); err != nil {
+		return cleanupTmp(err)
+	}
+	if err := out.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, dst); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+func (p *Pipeline) copyCompanionPDF(ctx context.Context, pdfURL, finalAudioPath string) string {
+	if strings.TrimSpace(pdfURL) == "" {
+		return ""
+	}
+	pdfFinal := strings.TrimSuffix(finalAudioPath, filepath.Ext(finalAudioPath)) + ".pdf"
+	if err := downloadPDF(ctx, pdfURL, pdfFinal); err != nil {
+		p.Logf("  companion PDF skipped: %v", err)
+		return ""
+	}
+	p.Logf("  saved companion PDF: %s", pdfFinal)
+	return pdfFinal
+}
+
+func writeChaptersFile(path string, chapters []audible.Chapter) error {
+	raw, err := json.MarshalIndent(chapters, "", "  ")
+	if err != nil {
+		return err
+	}
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	out, err := os.CreateTemp(dir, ".audiliberate-chapters-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmp := out.Name()
+	if _, err := out.Write(raw); err != nil {
+		out.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := out.Chmod(0o644); err != nil {
+		out.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := out.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+func readChaptersFile(path string) []merge.Chapter {
+	if path == "" {
+		return nil
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var src []audible.Chapter
+	if err := json.Unmarshal(raw, &src); err != nil {
+		return nil
+	}
+	out := make([]merge.Chapter, 0, len(src))
+	for _, c := range src {
+		out = append(out, merge.Chapter{
+			Start: float64(c.StartOffsetMs) / 1000.0,
+			Title: c.Title,
+		})
+	}
+	return out
+}
+
+func isMP3Codec(codec string) bool {
+	return strings.Contains(strings.ToLower(codec), "mp3")
+}
+
+func isMP3File(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	var hdr [4]byte
+	n, err := io.ReadFull(f, hdr[:])
+	if err != nil && n < 3 {
+		return false
+	}
+	if string(hdr[:3]) == "ID3" {
+		return true
+	}
+	// Raw MPEG frame sync (11 set bits) without ftyp MP4 signature.
+	return n >= 2 && hdr[0] == 0xff && (hdr[1]&0xe0) == 0xe0
 }
 
 func durationOK(got float64, expectedMin int) bool {
@@ -751,6 +1176,16 @@ func bookAddedSince(b store.Book, since string) bool {
 	return dateAfter(date, since)
 }
 
+func parseSinceCutoff(since string) (time.Time, error) {
+	if cutoff, err := time.Parse(time.RFC3339, since); err == nil {
+		return cutoff, nil
+	}
+	if cutoff, err := time.Parse("2006-01-02", since); err == nil {
+		return cutoff, nil
+	}
+	return time.Time{}, fmt.Errorf("pipeline: invalid -since date %q (use YYYY-MM-DD or RFC3339)", since)
+}
+
 func dateAfter(date, since string) bool {
 	if date == "" {
 		return true
@@ -759,18 +1194,16 @@ func dateAfter(date, since string) bool {
 	if err != nil {
 		return true
 	}
-	cutoff, err := time.Parse(time.RFC3339, since)
+	cutoff, err := parseSinceCutoff(since)
 	if err != nil {
-		cutoff, err = time.Parse("2006-01-02", since)
-		if err != nil {
-			return true
-		}
+		return false
 	}
 	return !t.Before(cutoff)
 }
 
 func atomicCopy(src, dst string) error {
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+	dstDir := filepath.Dir(dst)
+	if err := os.MkdirAll(dstDir, 0o755); err != nil {
 		return err
 	}
 	in, err := os.Open(src)
@@ -778,24 +1211,33 @@ func atomicCopy(src, dst string) error {
 		return err
 	}
 	defer in.Close()
-	tmp := dst + ".tmp"
-	out, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
+	out, err := os.CreateTemp(dstDir, ".audiliberate-copy-*.tmp")
 	if err != nil {
+		return err
+	}
+	tmp := out.Name()
+	if err := out.Chmod(0o644); err != nil {
+		out.Close()
+		_ = os.Remove(tmp)
 		return err
 	}
 	if _, err := io.Copy(out, in); err != nil {
 		out.Close()
-		os.Remove(tmp)
+		_ = os.Remove(tmp)
 		return err
 	}
 	if err := out.Sync(); err != nil {
 		out.Close()
-		os.Remove(tmp)
+		_ = os.Remove(tmp)
 		return err
 	}
 	if err := out.Close(); err != nil {
-		os.Remove(tmp)
+		_ = os.Remove(tmp)
 		return err
 	}
-	return os.Rename(tmp, dst)
+	if err := os.Rename(tmp, dst); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
 }

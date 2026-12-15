@@ -37,6 +37,7 @@ type Metadata struct {
 	Date        string
 	Cover       []byte
 	CoverType   uint32 // 13 = JPEG, 14 = PNG
+	Chapters    []Chapter
 }
 
 // Chapter is a merged chapter position and title.

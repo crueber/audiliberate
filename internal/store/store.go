@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	_ "modernc.org/sqlite"
 )
@@ -124,13 +125,51 @@ CREATE TABLE IF NOT EXISTS unmatched_files (
 );
 `
 
+// ValidASIN reports whether asin is safe to use as a filename/directory component.
+func ValidASIN(asin string) bool {
+	if len(asin) == 0 || len(asin) > 64 {
+		return false
+	}
+	for i := 0; i < len(asin); i++ {
+		c := asin[i]
+		isAZ := (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+		is09 := c >= '0' && c <= '9'
+		if !isAZ && !is09 && c != '_' && c != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+func isSQLIdent(s string) bool {
+	if len(s) == 0 || len(s) > 64 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		isDigit := c >= '0' && c <= '9'
+		if !((c >= 'a' && c <= 'z') || (i > 0 && isDigit) || c == '_') {
+			return false
+		}
+	}
+	return true
+}
+
 // Open opens (or creates) the database.
 func Open(path string) (*Store, error) {
 	if path == "" {
 		return nil, fmt.Errorf("store: empty path")
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
+	}
+	_ = os.Chmod(dir, 0o700)
+	// Pre-create with 0600 so the DB is never exposed under a permissive umask.
+	if f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600); err != nil {
+		return nil, err
+	} else {
+		_ = f.Close()
 	}
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
@@ -158,7 +197,13 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	_ = os.Chmod(path, 0o600)
+	if err := os.Chmod(path, 0o600); err != nil {
+		db.Close()
+		return nil, err
+	}
+	for _, sidecar := range []string{path + "-wal", path + "-shm"} {
+		_ = os.Chmod(sidecar, 0o600)
+	}
 	return s, nil
 }
 
@@ -172,22 +217,46 @@ func (s *Store) migrate() error {
 	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
-	if version < 1 {
-		if _, err := s.db.Exec("PRAGMA user_version = 1"); err != nil {
+	if version < 3 {
+		if _, err := s.db.Exec("PRAGMA user_version = 3"); err != nil {
 			return err
 		}
 	}
 	// Forward-compatible columns for existing databases.
-	s.ensureColumn("parts", "title", "TEXT")
-	s.ensureColumn("parts", "subtitle", "TEXT")
-	s.ensureColumn("parts", "codecs_json", "TEXT")
+	for _, col := range []struct {
+		table, name, typ string
+	}{
+		{"auth", "with_username", "INTEGER DEFAULT 0"},
+		{"books", "staged_source_path", "TEXT"},
+		{"books", "staged_voucher_path", "TEXT"},
+		{"books", "staged_cover_path", "TEXT"},
+		{"books", "staged_chapters_path", "TEXT"},
+		{"books", "staged_pdf_path", "TEXT"},
+		{"books", "staged_m4b_path", "TEXT"},
+		{"books", "staged_mode", "TEXT"},
+		{"books", "output_pdf_path", "TEXT"},
+		{"books", "has_pdf", "INTEGER DEFAULT 0"},
+		{"parts", "title", "TEXT"},
+		{"parts", "subtitle", "TEXT"},
+		{"parts", "codecs_json", "TEXT"},
+	} {
+		if err := s.ensureColumn(col.table, col.name, col.typ); err != nil {
+			return err
+		}
+	}
+	if _, err := s.db.Exec(`CREATE INDEX IF NOT EXISTS idx_books_recent ON books(purchase_date DESC, date_added DESC)`); err != nil {
+		return err
+	}
 	return nil
 }
 
-func (s *Store) ensureColumn(table, column, typ string) {
+func (s *Store) ensureColumn(table, column, typ string) error {
+	if !isSQLIdent(table) || !isSQLIdent(column) || strings.TrimSpace(typ) == "" || strings.Contains(typ, ";") {
+		return fmt.Errorf("store: invalid column definition %s.%s %q", table, column, typ)
+	}
 	rows, err := s.db.Query("PRAGMA table_info(" + table + ")")
 	if err != nil {
-		return
+		return fmt.Errorf("store: inspect %s: %w", table, err)
 	}
 	defer rows.Close()
 	for rows.Next() {
@@ -196,13 +265,19 @@ func (s *Store) ensureColumn(table, column, typ string) {
 		var notnull, pk int
 		var dflt any
 		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
-			return
+			return fmt.Errorf("store: scan %s table_info: %w", table, err)
 		}
 		if name == column {
-			return
+			return nil
 		}
 	}
-	_, _ = s.db.Exec("ALTER TABLE " + table + " ADD COLUMN " + column + " " + typ)
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("store: %s table_info: %w", table, err)
+	}
+	if _, err := s.db.Exec("ALTER TABLE " + table + " ADD COLUMN " + column + " " + typ); err != nil {
+		return fmt.Errorf("store: add %s.%s: %w", table, column, err)
+	}
+	return nil
 }
 
 // GetMeta returns a metadata value, or "".

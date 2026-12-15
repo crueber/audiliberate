@@ -10,7 +10,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@wailsio/runtime": "3.0.0"
+    "@wailsio/runtime": "3.1.0"
   },
   "devDependencies": {
     "typescript": "^4.9.3",

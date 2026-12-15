@@ -17,7 +17,7 @@ permissions:
 env:
   GO_VERSION: "1.27"
   NODE_VERSION: "22"
-  WAILS_VERSION: "v3.0.0"
+  WAILS_VERSION: "v3.1.0"
 
 jobs:
   test:
@@ -133,24 +133,38 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
           cache-dependency-path: desktop/frontend/package-lock.json
-      - name: Install Linux build dependencies (GTK3 + WebKit2GTK 4.1)
+      - name: Install Linux dependencies (GTK3 + WebKit2GTK 4.1)
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev
+            libgtk-3-0 libwebkit2gtk-4.1-0 libglib2.0-bin shared-mime-info
       - name: Install Wails
         run: |
-          # The v3 CLI itself links GTK; without -tags gtk3 it needs gtk4/WebKitGTK 6.0 even when
-          # the app it builds targets GTK3.
-          go install -tags gtk3 github.com/wailsapp/wails/v3/cmd/wails3@${WAILS_VERSION}
+          CGO_ENABLED=0 go install github.com/wailsapp/wails/v3/cmd/wails3@${WAILS_VERSION}
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      - name: Compute version
+        id: version
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION="$(git describe --tags --always --dirty 2>/dev/null || echo dev)"
+            VERSION="${VERSION#v}"
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "commit=${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
       - name: Build and package Linux desktop app
         env:
-          TAGS: gtk3
+          VERSION: ${{ steps.version.outputs.version }}
+          MAKE_DMG: "0"
           MAKE_DEB: "1"
           REQUIRE_DEB: "1"
           MAKE_APPIMAGE: "1"
-        run: scripts/packaging/build-desktop.sh
+        run: |
+          set -euo pipefail
+          scripts/packaging/build-desktop.sh
+          rm -f dist/desktop/SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-linux
@@ -183,9 +197,12 @@ jobs:
       - name: Install Wails and NSIS
         shell: pwsh
         run: |
+          $env:CGO_ENABLED = "0"
           go install "github.com/wailsapp/wails/v3/cmd/wails3@$env:WAILS_VERSION"
           "$(go env GOPATH)\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           choco install nsis -y --no-progress
+          "${env:ProgramFiles(x86)}\NSIS" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          "${env:ProgramFiles}\NSIS" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - name: Compute version
         id: version
         shell: bash
@@ -209,11 +226,19 @@ jobs:
           $json.fixed.file_version = $numeric
           $json.info.'0409'.ProductVersion = $numeric
           $json | ConvertTo-Json -Depth 10 | Set-Content -Path $path -Encoding utf8
+          $wailsPath = "desktop/wails.yaml"
+          $wailsYaml = Get-Content $wailsPath -Raw
+          $wailsYaml = $wailsYaml -replace '(?m)^  version: .*$', "  version: $numeric"
+          $wailsYaml = $wailsYaml -replace '(?m)^    - main\.Version=.*$', "    - main.Version=$version"
+          Set-Content -Path $wailsPath -Value $wailsYaml -Encoding utf8 -NoNewline
       - name: Build Windows executable
         shell: pwsh
         run: |
           cd desktop
-          wails3 build
+          $env:WAILS_EXP_USE_WAKE = "1"
+          $env:CGO_ENABLED = "0"
+          wails3 build --targets windows/amd64
+          if ($LASTEXITCODE -ne 0) { throw "wails3 windows build failed" }
       - name: Sign executable (when secrets are configured)
         if: env.HAS_WINDOWS_CERT == 'true' 
         shell: pwsh
@@ -239,18 +264,13 @@ jobs:
       - name: Build NSIS installer
         shell: pwsh
         run: |
-          $makensis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
-          if (-not (Test-Path $makensis)) { $makensis = "makensis" }
-          $binary = Join-Path $env:GITHUB_WORKSPACE "desktop\bin\audiliberate.exe"
-          Push-Location desktop/build/windows/nsis
-          try {
-            wails3 generate webview2bootstrapper -dir .
-            & $makensis "-DARG_WAILS_AMD64_BINARY=$binary" "project.nsi"
-            if ($LASTEXITCODE -ne 0) { throw "makensis failed" }
-          } finally {
-            Pop-Location
-          }
-          $installer = "desktop/bin/audiliberate-amd64-installer.exe"
+          cd desktop
+          $env:WAILS_EXP_USE_WAKE = "1"
+          $env:CGO_ENABLED = "0"
+          wails3 build --skip-build --targets windows/amd64 --formats nsis
+          if ($LASTEXITCODE -ne 0) { throw "wails3 nsis packaging failed" }
+          cd ..
+          $installer = "desktop/bin/audiliberate-installer.exe"
           if (-not (Test-Path $installer)) { throw "NSIS installer not produced" }
           $name = "audiliberate-desktop_${{ steps.version.outputs.version }}_windows_amd64_installer.exe"
           Copy-Item $installer "dist/windows/$name"
@@ -301,7 +321,7 @@ jobs:
           cache-dependency-path: desktop/frontend/package-lock.json
       - name: Install Wails
         run: |
-          go install github.com/wailsapp/wails/v3/cmd/wails3@${WAILS_VERSION}
+          CGO_ENABLED=0 go install github.com/wailsapp/wails/v3/cmd/wails3@${WAILS_VERSION}
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
       - name: Compute version
         id: version
@@ -315,21 +335,18 @@ jobs:
           fi
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "commit=${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
-      - name: Stamp macOS bundle version
+      - name: Build Universal .app and DMG
         shell: bash
         run: |
+          set -euo pipefail
           VERSION="${{ steps.version.outputs.version }}"
-          VERSION="${VERSION#v}"
-          VERSION="${VERSION%%-*}"
-          if [[ ! "${VERSION}" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
-            VERSION="0.0.0"
-          fi
-          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${VERSION}" desktop/build/darwin/Info.plist
-          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${VERSION}" desktop/build/darwin/Info.plist
-      - name: Build .app bundle (ad-hoc signed)
-        run: |
-          cd desktop
-          wails3 task package
+          VERSION="${VERSION}" MAKE_DMG=1 MAKE_APPIMAGE=0 MAKE_DEB=0 scripts/packaging/build-desktop.sh
+          DMG="dist/desktop/audiliberate-desktop_${VERSION}_macos_universal.dmg"
+          hdiutil verify "$DMG"
+          rm -rf desktop/bin/audiliberate.app
+          cp -R desktop/.wails/build/macos/darwin-universal/artifacts/audiliberate.app desktop/bin/audiliberate.app
+          mkdir -p dist/macos
+          cp "$DMG" "dist/macos/audiliberate-desktop_${VERSION}_macos_universal.dmg"
       - name: Import Developer ID certificate (when secrets are configured)
         if: env.HAS_MACOS_CERT == 'true' 
         shell: bash
@@ -367,7 +384,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist/macos
-          NAME="audiliberate-desktop_${{ steps.version.outputs.version }}_macos_arm64"
+          NAME="audiliberate-desktop_${{ steps.version.outputs.version }}_macos_universal"
           ditto -c -k --sequesterRsrc --keepParent desktop/bin/audiliberate.app "dist/macos/${NAME}.zip"
       - name: Notarize and staple (when secrets are configured)
         if: env.HAS_NOTARIZATION == 'true' 
@@ -378,24 +395,13 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           set -euo pipefail
-          NAME="audiliberate-desktop_${{ steps.version.outputs.version }}_macos_arm64"
+          NAME="audiliberate-desktop_${{ steps.version.outputs.version }}_macos_universal"
           xcrun notarytool submit "dist/macos/${NAME}.zip" \
             --apple-id "$APPLE_ID" --password "$APPLE_APP_PASSWORD" \
             --team-id "$APPLE_TEAM_ID" --wait
           xcrun stapler staple desktop/bin/audiliberate.app
           rm -f "dist/macos/${NAME}.zip"
           ditto -c -k --sequesterRsrc --keepParent desktop/bin/audiliberate.app "dist/macos/${NAME}.zip"
-      - name: Build DMG (best effort)
-        continue-on-error: true
-        shell: bash
-        run: |
-          cd desktop
-          wails3 tool package --format dmg --name audiliberate --out bin \
-            --background build/darwin/dmg-background.png \
-            --volume-icon build/darwin/icons.icns \
-            --file-icon build/darwin/dmg-file-icon.icns
-          cp bin/audiliberate.dmg \
-            "../dist/macos/audiliberate-desktop_${{ steps.version.outputs.version }}_macos_arm64.dmg"
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-macos

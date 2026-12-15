@@ -96,6 +96,16 @@ func SampleCount(data []byte, stbl *Box) int {
 	return int(v)
 }
 
+const maxConstSamples = 50_000_000
+
+func boundedEnd(data []byte, b *Box) int64 {
+	end := b.Offset + b.Size
+	if end > int64(len(data)) {
+		end = int64(len(data))
+	}
+	return end
+}
+
 func sampleSizes(data []byte, stsz *Box) ([]uint32, error) {
 	off := stsz.Offset + stsz.Header
 	constSize, err := be32(data, off+4)
@@ -106,13 +116,21 @@ func sampleSizes(data []byte, stsz *Box) ([]uint32, error) {
 	if err != nil {
 		return nil, err
 	}
-	sizes := make([]uint32, count)
 	if constSize != 0 {
+		if count > maxConstSamples {
+			return nil, fmt.Errorf("mp4: stsz count %d exceeds limit", count)
+		}
+		sizes := make([]uint32, count)
 		for i := range sizes {
 			sizes[i] = constSize
 		}
 		return sizes, nil
 	}
+	avail := boundedEnd(data, stsz) - (off + 12)
+	if avail < 0 || int64(count) > avail/4 {
+		return nil, fmt.Errorf("mp4: stsz count %d exceeds box bounds (%d bytes)", count, avail)
+	}
+	sizes := make([]uint32, count)
 	for i := uint32(0); i < count; i++ {
 		v, err := be32(data, off+12+int64(i)*4)
 		if err != nil {
@@ -134,6 +152,14 @@ func chunkOffsets(data []byte, stco, co64 *Box) ([]uint64, error) {
 	count, err := be32(data, off+4)
 	if err != nil {
 		return nil, err
+	}
+	entrySize := int64(4)
+	if wide {
+		entrySize = 8
+	}
+	avail := boundedEnd(data, b) - (off + 8)
+	if avail < 0 || int64(count) > avail/entrySize {
+		return nil, fmt.Errorf("mp4: chunk table count %d exceeds box bounds (%d bytes)", count, avail)
 	}
 	out := make([]uint64, count)
 	for i := uint32(0); i < count; i++ {
@@ -164,6 +190,10 @@ func stscEntries(data []byte, stsc *Box) ([]stscEntry, error) {
 	count, err := be32(data, off+4)
 	if err != nil {
 		return nil, err
+	}
+	avail := boundedEnd(data, stsc) - (off + 8)
+	if avail < 0 || int64(count) > avail/12 {
+		return nil, fmt.Errorf("mp4: stsc count %d exceeds box bounds (%d bytes)", count, avail)
 	}
 	out := make([]stscEntry, 0, count)
 	for i := uint32(0); i < count; i++ {

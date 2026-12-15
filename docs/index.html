@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Audiliberate — Your Audible library, liberated to lossless M4B</title>
+  <meta name="description" content="Native desktop app and Go CLI that turns your Audible library into tagged, chaptered, 100% lossless M4B audiobooks organized by Author/Book — with zero FFmpeg or Python."/>
+  <link rel="icon" type="image/png" href="assets/icon.png"/>
+  <meta property="og:type" content="website"/>
+  <meta property="og:title" content="Audiliberate — Lossless Audible to M4B Desktop App &amp; CLI"/>
+  <meta property="og:description" content="Download, convert without re-encoding, and organize your Audible library into Author/Book M4Bs. Pure Go + Wails v3 for macOS, Linux, and Windows."/>
+  <meta property="og:image" content="https://crueber.github.io/audiliberate/assets/social-preview.png"/>
+  <meta name="twitter:card" content="summary_large_image"/>
+  <meta name="twitter:title" content="Audiliberate — Lossless Audible to M4B"/>
+  <meta name="twitter:image" content="https://crueber.github.io/audiliberate/assets/social-preview.png"/>
+  <link rel="stylesheet" href="site.css"/>
+</head>
+<body>
+  <header class="nav">
+    <div class="container nav-inner">
+      <a class="nav-brand" href="#top">
+        <img src="assets/icon.png" alt="Audiliberate icon"/>
+        <span>Audiliberate</span>
+      </a>
+      <nav class="nav-links">
+        <a href="#workflow">Workflow</a>
+        <a href="#features">Lossless Engine</a>
+        <a href="#download">Download</a>
+        <a href="#developers">Developers</a>
+        <a href="#faq">FAQ</a>
+        <a href="https://github.com/crueber/audiliberate" target="_blank" rel="noopener">GitHub</a>
+      </nav>
+      <a class="nav-cta" href="https://github.com/crueber/audiliberate/releases/latest" target="_blank" rel="noopener">Download</a>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- Above-the-fold Hero + Interactive App Screenshots -->
+    <section class="hero">
+      <div class="container">
+        <span class="hero-badge">Pure Go + Wails v3 · Zero FFmpeg, Python, or audible-cli</span>
+        <h1>Your Audible library, <span class="grad">liberated to lossless M4B.</span></h1>
+        <p class="hero-sub">Pick your latest books, download directly from Audible, decrypt without re-encoding, and file cleanly under <span class="mono">Author/Book</span>.</p>
+
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="https://github.com/crueber/audiliberate/releases/latest" target="_blank" rel="noopener">Download Latest Release</a>
+          <a class="btn" href="https://github.com/crueber/audiliberate" target="_blank" rel="noopener">View Source on GitHub</a>
+        </div>
+
+        <div class="shot-switcher" role="tablist" aria-label="App screenshots">
+          <button class="tab-btn is-active" id="tab-library" type="button" aria-selected="true">Library &amp; 3-Step Flow</button>
+          <button class="tab-btn" id="tab-settings" type="button" aria-selected="false">Settings &amp; Author/Book Naming</button>
+        </div>
+
+        <figure class="hero-shot" style="margin:0 auto;">
+          <img id="hero-img" src="assets/screenshot-library.png" alt="Audiliberate desktop app showing Recent 20 books selected for Download, Convert, and Move into Author/Book"/>
+        </figure>
+      </div>
+    </section>
+
+    <!-- 3-Step Workflow -->
+    <section class="band" id="workflow">
+      <div class="container">
+        <div class="band-head">
+          <h2>Three intentional steps. Zero background surprises.</h2>
+          <p>Audiliberate surfaces the 20 most recently added books on your account (plus All Books search). Click books once to select them, then step across the toolbar.</p>
+        </div>
+        <div class="grid-3">
+          <article class="card">
+            <div class="step-tag">1</div>
+            <h3>Download</h3>
+            <p>Authenticates directly with Audible via PKCE and streams encrypted AAXC/AAX files, voucher keys, and cover art into staging with live byte progress.</p>
+          </article>
+          <article class="card">
+            <div class="step-tag">2</div>
+            <h3>Convert Losslessly</h3>
+            <p>Strips AES-128-CBC frame encryption in place and remuxes AAC samples untouched into one tagged, chaptered <span class="mono">.m4b</span> — even merging multipart books automatically.</p>
+          </article>
+          <article class="card">
+            <div class="step-tag">3</div>
+            <h3>Move to Author/Book</h3>
+            <p>Verifies size and moves finished audiobooks into <span class="mono">&lt;destination&gt;/&lt;Author&gt;/&lt;Book&gt;/&lt;Book&gt;.m4b</span>, cleaning up staging files automatically.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Pure-Go Lossless Engine & Settings Preview -->
+    <section class="band" id="features">
+      <div class="container grid-2">
+        <div>
+          <h2 style="margin:0 0 12px; font-size:28px; letter-spacing:-0.02em;">Bit-for-bit AAC audio. Custom organization.</h2>
+          <p style="color:var(--muted); margin:0 0 18px;">Because Audible's files already store standard AAC frames inside an MP4 container, Audiliberate never decodes or re-encodes audio. Hardware-accelerated Go <span class="mono">crypto/aes</span> and <span class="mono">mp4ff</span> remux an entire book in seconds — including 64-bit duration boxes for 27+ hour epics.</p>
+          <div class="grid-2" style="gap:12px;">
+            <div class="card" style="padding:16px;">
+              <h3 style="font-size:15px;">Native &amp; Private</h3>
+              <p style="font-size:13px;">Embedded OS webview with zero open ports and SQLite credentials (<span class="mono">0600</span>).</p>
+            </div>
+            <div class="card" style="padding:16px;">
+              <h3 style="font-size:15px;">11 Storefronts</h3>
+              <p style="font-size:13px;">Supports US, UK, CA, DE, FR, IT, AU, IN, JP, ES, and BR plus naming templates.</p>
+            </div>
+          </div>
+        </div>
+        <div class="shot-card">
+          <img src="assets/screenshot-settings.png" alt="Audiliberate Settings view with naming preview, staging directory, and marketplace selection"/>
+        </div>
+      </div>
+    </section>
+
+    <!-- Download Cards -->
+    <section class="band" id="download">
+      <div class="container">
+        <div class="band-head">
+          <h2>Built for macOS, Linux, Windows, and headless servers</h2>
+          <p>Every release ships signed/checksummed native installers and static Go CLI binaries with unified <span class="mono">SHA256SUMS</span>.</p>
+        </div>
+        <div class="grid-3">
+          <article class="card dl-card">
+            <h3>macOS Universal (.dmg)</h3>
+            <p>Apple Silicon &amp; Intel universal native <span class="mono">.app</span> bundle inside a drag-to-Applications disk image.</p>
+            <span class="dl-file">audiliberate-desktop_*_macos_universal.dmg</span>
+          </article>
+          <article class="card dl-card">
+            <h3>Linux Desktop (.AppImage)</h3>
+            <p>Portable x86_64 AppImage powered by GTK3 + WebKit2GTK 4.1 (<span class="mono">chmod +x</span> and run).</p>
+            <span class="dl-file">audiliberate-desktop_*_linux_amd64.AppImage</span>
+          </article>
+          <article class="card dl-card">
+            <h3>Windows &amp; Headless CLI</h3>
+            <p>Windows NSIS/ZIP desktop build plus standalone CLI (<span class="mono">amd64</span> / <span class="mono">arm64</span>) for NAS or cron automation.</p>
+            <span class="dl-file">audiliberate_{os}_{arch}</span>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Developer Info -->
+    <section class="band" id="developers">
+      <div class="container grid-2">
+        <div>
+          <h2 style="margin:0 0 12px; font-size:28px; letter-spacing:-0.02em;">Built cleanly in Go — easy to inspect and cross-build</h2>
+          <p style="color:var(--muted); margin:0 0 16px;">Zero CGo is required for the CLI or pure-Go Wails v3.1.0 (`purego`) desktop builds. Both macOS Universal DMGs and Linux AppImages cross-build purely in Go on Linux.</p>
+          <div style="display:flex; gap:10px; flex-wrap:wrap;">
+            <a class="btn" href="https://github.com/crueber/audiliberate/blob/main/docs/DEVELOPMENT.md" target="_blank" rel="noopener">CLI &amp; Dev Guide</a>
+            <a class="btn" href="https://github.com/crueber/audiliberate/blob/main/docs/PACKAGING.md" target="_blank" rel="noopener">Packaging Docs</a>
+            <a class="btn" href="https://github.com/crueber/audiliberate/blob/main/PLAN.md" target="_blank" rel="noopener">Architecture Plan</a>
+          </div>
+        </div>
+        <div class="card">
+          <h3 style="margin-bottom:4px;">Build &amp; test locally</h3>
+          <pre class="code-block">go vet ./... &amp;&amp; go test -race -count=1 ./...
+
+cd desktop
+CGO_ENABLED=0 go test -tags purego -race -count=1 ./...
+WAILS_EXP_USE_WAKE=1 wails3 build macos   # -&gt; .dmg
+WAILS_EXP_USE_WAKE=1 wails3 build linux   # -&gt; .AppImage</pre>
+        </div>
+      </div>
+    </section>
+    <!-- FAQ -->
+    <section class="band" id="faq">
+      <div class="container">
+        <div class="band-head">
+          <h2>Frequently Asked Questions</h2>
+          <p>Quick answers about licensing, audio quality, privacy, and how Audiliberate works.</p>
+        </div>
+        <div class="faq-list">
+          <details class="faq-item" open>
+            <summary>Is Audiliberate really free?</summary>
+            <div class="faq-body">
+              <p><strong>Yes — Audiliberate is 100% free, open source, and always will be.</strong> It is licensed under the <a href="https://github.com/crueber/audiliberate/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a> with no subscriptions, paywalls, account tiers, ads, or telemetry. You can inspect the full source code, build it yourself, modify it, or share it freely.</p>
+            </div>
+          </details>
+          <details class="faq-item">
+            <summary>Does converting to M4B lose audio quality?</summary>
+            <div class="faq-body">
+              <p>No. Audible's <span class="mono">.aax</span> and <span class="mono">.aaxc</span> files already contain standard AAC frames inside an MP4 container. Audiliberate strips the AES-128-CBC frame encryption in place and remuxes the exact AAC audio data untouched via <span class="mono">mp4ff</span> — preserving chapters, cover art, and metadata tags with zero re-encoding.</p>
+            </div>
+          </details>
+          <details class="faq-item">
+            <summary>Do I need FFmpeg, Python, or audible-cli installed?</summary>
+            <div class="faq-body">
+              <p>No. Audiliberate implements its own PKCE login, Audible API client, decryptor, MP4 muxer, and SQLite database directly in pure Go. Just download the app and run it.</p>
+            </div>
+          </details>
+          <details class="faq-item">
+            <summary>Where are my Audible credentials stored?</summary>
+            <div class="faq-body">
+              <p>Locally on your computer inside SQLite (<span class="mono">audiliberate.db</span>, file permissions <span class="mono">0600</span>). Audiliberate connects directly to Amazon/Audible and never sends credentials or library data anywhere else.</p>
+            </div>
+          </details>
+          <details class="faq-item">
+            <summary>Can I customize how folders and filenames are organized?</summary>
+            <div class="faq-body">
+              <p>Yes. By default Audiliberate organizes files as <span class="mono">{author}/{title}/{title}.m4b</span>, and you can customize templates using <span class="mono">{author}</span>, <span class="mono">{title}</span>, <span class="mono">{series}</span>, <span class="mono">{seriesPart}</span>, and <span class="mono">{asin}</span> with a live preview in Settings.</p>
+            </div>
+          </details>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container foot-inner">
+      <span>Audiliberate — Free &amp; Open Source (MIT License) · Pure Go + Wails v3</span>
+      <div class="foot-links">
+        <a href="https://github.com/crueber/audiliberate" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://github.com/crueber/audiliberate/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a>
+        <a href="#faq">FAQ</a>
+        <a href="https://github.com/crueber/audiliberate/releases" target="_blank" rel="noopener">Releases</a>
+        <a href="https://github.com/crueber/audiliberate/blob/main/docs/DEVELOPMENT.md" target="_blank" rel="noopener">Developer Guide</a>
+        <a href="https://github.com/crueber/audiliberate/blob/main/docs/PACKAGING.md" target="_blank" rel="noopener">Packaging</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      var img = document.getElementById("hero-img");
+      var tabLib = document.getElementById("tab-library");
+      var tabSet = document.getElementById("tab-settings");
+      function select(which) {
+        var isLib = which === "library";
+        tabLib.classList.toggle("is-active", isLib);
+        tabSet.classList.toggle("is-active", !isLib);
+        tabLib.setAttribute("aria-selected", String(isLib));
+        tabSet.setAttribute("aria-selected", String(!isLib));
+        img.src = isLib ? "assets/screenshot-library.png" : "assets/screenshot-settings.png";
+        img.alt = isLib
+          ? "Audiliberate desktop app showing Recent 20 books selected for Download, Convert, and Move into Author/Book"
+          : "Audiliberate Settings view with naming preview, staging directory, and marketplace selection";
+      }
+      tabLib.addEventListener("click", function () { select("library"); });
+      tabSet.addEventListener("click", function () { select("settings"); });
+    })();
+  </script>
+</body>
+</html>

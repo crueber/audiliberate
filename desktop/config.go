@@ -13,21 +13,10 @@ import (
 // defaultMarketplace is the storefront a fresh install uses until the user
 // picks another one. It is written to disk on the first launch so the setting
 // is real and visible rather than an in-memory fallback.
-const defaultMarketplace = "us"
-
-// ScheduleConfig is the persisted run schedule.
-type ScheduleConfig struct {
-	// Enabled turns automatic runs on.
-	Enabled bool `json:"enabled"`
-	// DailyAt is a local-time "HH:MM" wall clock; empty disables the daily run.
-	DailyAt string `json:"dailyAt"`
-	// IntervalHours also runs every N hours; 0 disables it.
-	IntervalHours int `json:"intervalHours"`
-	// RunOnLaunch runs after startup when a slot was missed while closed.
-	RunOnLaunch bool `json:"runOnLaunch"`
-	// CatchUp allows that missed slot to fire right after startup.
-	CatchUp bool `json:"catchUp"`
-}
+const (
+	defaultMarketplace = "us"
+	defaultRecentLimit = 20
+)
 
 // Config is the persisted app configuration.
 type Config struct {
@@ -39,13 +28,8 @@ type Config struct {
 	Marketplace string `json:"marketplace"`
 	Prefer      string `json:"prefer"`
 	Naming      string `json:"naming"`
-
-	Schedule ScheduleConfig `json:"schedule"`
-	// CloseToTray hides the window instead of quitting when it is closed.
-	CloseToTray bool `json:"closeToTray"`
-	// Autostart remembers the last autostart choice so a moved binary can be
-	// re-registered at login time. The live state lives with the OS.
-	Autostart bool `json:"autostart"`
+	KeepSource  bool   `json:"keepSource"`
+	RecentLimit int    `json:"recentLimit"`
 
 	// Warnings holds short, actionable notes about defaults that could not be
 	// applied. They are never persisted; the UI shows them so a missing folder
@@ -103,9 +87,8 @@ func resolveDefaults(p defaultPaths) (Config, []string) {
 		StatePath:   filepath.Join(cacheDir, "audiliberate", "state.json"),
 		Marketplace: defaultMarketplace,
 		Prefer:      "best",
-		Schedule:    defaultSchedule(),
-		CloseToTray: true,
-		Autostart:   false,
+		KeepSource:  false,
+		RecentLimit: defaultRecentLimit,
 		Warnings:    warnings,
 	}
 	return c, warnings
@@ -123,19 +106,6 @@ func configPath() string {
 func defaultConfig() Config {
 	c, _ := resolveDefaults(osPaths())
 	return c
-}
-
-// defaultSchedule mirrors the drop-in replacement for latest.sh: one nightly
-// incremental run at 03:30 local time, no interval, catching up after a
-// launch that happened while a run was due.
-func defaultSchedule() ScheduleConfig {
-	return ScheduleConfig{
-		Enabled:       true,
-		DailyAt:       "03:30",
-		IntervalHours: 0,
-		RunOnLaunch:   true,
-		CatchUp:       true,
-	}
 }
 
 // normalizeMarketplace lower-cases a storefront code and falls back to the
@@ -174,33 +144,52 @@ func loadConfig() Config {
 	if c.Prefer == "" {
 		c.Prefer = "best"
 	}
+	if c.RecentLimit <= 0 {
+		c.RecentLimit = defaultRecentLimit
+	}
 	c.Marketplace = normalizeMarketplace(c.Marketplace)
-	c.Schedule = normalizeSchedule(c.Schedule)
 	return c
 }
 
-// normalizeSchedule keeps a hand-edited or older config usable: an enabled
-// schedule with neither a daily time nor an interval would never fire, so it
-// falls back to the default clock, and a negative interval is clamped.
-func normalizeSchedule(s ScheduleConfig) ScheduleConfig {
-	if s.Enabled && s.DailyAt == "" && s.IntervalHours <= 0 {
-		s.DailyAt = defaultSchedule().DailyAt
-	}
-	if s.IntervalHours < 0 {
-		s.IntervalHours = 0
-	}
-	return s
-}
-
 func (c *Config) save() error {
-	if err := os.MkdirAll(filepath.Dir(configPath()), 0o755); err != nil {
+	path := configPath()
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
+	_ = os.Chmod(dir, 0o700)
 	raw, err := json.MarshalIndent(c, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(configPath(), raw, 0o600)
+	f, err := os.CreateTemp(dir, ".audiliberate-cfg-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	if _, err := f.Write(raw); err != nil {
+		f.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Chmod(tmp, 0o600); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
 }
 
 // saveDefaults writes the effective defaults on the first launch, so opening
@@ -221,16 +210,17 @@ func (c Config) ensureDirs() []string {
 	for _, dir := range []struct {
 		label string
 		path  string
+		perm  os.FileMode
 	}{
-		{"library folder", c.LibraryDir},
-		{"staging folder", c.WorkDir},
-		{"config folder", filepath.Dir(c.DBPath)},
+		{"library folder", c.LibraryDir, 0o755},
+		{"staging folder", c.WorkDir, 0o700},
+		{"config folder", filepath.Dir(c.DBPath), 0o700},
 	} {
 		if dir.path == "" {
 			warnings = append(warnings, "No "+dir.label+" is set. Choose one in Settings.")
 			continue
 		}
-		if err := os.MkdirAll(dir.path, 0o755); err != nil {
+		if err := os.MkdirAll(dir.path, dir.perm); err != nil {
 			warnings = append(warnings, "Audiliberate can't use the "+dir.label+" "+dir.path+" ("+shortError(err)+"). Pick another folder in Settings.")
 		}
 	}

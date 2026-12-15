@@ -1,27 +1,23 @@
 #!/usr/bin/env bash
 #
-# Build and package the Audiliberate desktop app on Linux.
+# Build and package Audiliberate desktop installers using pure Go (Wails v3.1.0
+# Wake + purego). Both macOS Universal DMG and Linux AppImage can be built on
+# a Linux host (including Forgejo's golang:1.27 container) without Xcode,
+# hdiutil, FUSE, or linuxdeploy.
 #
-# Default: GTK3 + WebKit2GTK 4.1 (`-tags gtk3`), which is the broadest
-# compatibility choice and what CI uses. Set TAGS="" when building on a distro
-# with GTK4 + WebKitGTK 6.0.
-#
-# Linux outputs (default dist/desktop/):
-#   audiliberate-desktop_<version>_linux_<arch>.tar.gz  binary + .desktop + icon + docs
-#   audiliberate_<version>_<arch>.deb                   when nfpm packaging succeeds
-#   audiliberate-desktop_<version>_linux_<arch>.AppImage when MAKE_APPIMAGE=1 succeeds
+# Outputs (default dist/desktop/):
+#   audiliberate-desktop_<version>_macos_universal.dmg   (when MAKE_DMG=1)
+#   audiliberate-desktop_<version>_linux_<arch>.AppImage (Linux, when MAKE_APPIMAGE=1)
+#   audiliberate_<version>_<arch>.deb                    (Linux, when MAKE_DEB=1)
 #   SHA256SUMS
 #
-# Windows and macOS must be packaged on their native hosts (see the printed
-# instructions at the bottom of this file); DMG creation requires macOS.
-#
 # Environment overrides:
-#   TAGS=gtk3|""        build tags (default: gtk3)
-#   VERSION             version string (default: git describe, else "dev")
+#   VERSION             version string (default: git describe, else "0.1.0")
 #   OUT_DIR             output directory (default: <repo>/dist/desktop)
-#   MAKE_DEB=0|1        build a DEB (default: 1)
-#   REQUIRE_DEB=0|1     fail if the DEB build fails (default: 0)
-#   MAKE_APPIMAGE=0|1   build an AppImage (default: 0)
+#   MAKE_DMG=0|1        build macOS universal DMG (default: 1)
+#   MAKE_APPIMAGE=0|1   build Linux AppImage on Linux (default: 1 on Linux, 0 elsewhere)
+#   MAKE_DEB=0|1        build Linux DEB on Linux (default: 0)
+#   REQUIRE_DEB=0|1     fail if DEB build fails (default: 0)
 #
 set -euo pipefail
 
@@ -37,53 +33,37 @@ git_value() {
 }
 
 VERSION="${VERSION:-$(git_value git describe --tags --always --dirty)}"
-VERSION="${VERSION:-dev}"
+VERSION="${VERSION:-0.1.0}"
 VERSION="${VERSION#v}"
+if ! [[ "$VERSION" =~ ^[A-Za-z0-9._+-]+$ ]]; then
+    echo "error: invalid VERSION '$VERSION'" >&2
+    exit 1
+fi
 OUT_DIR="${OUT_DIR:-$ROOT_DIR/dist/desktop}"
-TAGS="${TAGS-gtk3}"
-MAKE_DEB="${MAKE_DEB:-1}"
+MAKE_DMG="${MAKE_DMG:-1}"
+if [ "$OS" = "Linux" ]; then
+    MAKE_APPIMAGE="${MAKE_APPIMAGE:-1}"
+else
+    MAKE_APPIMAGE="${MAKE_APPIMAGE:-0}"
+fi
+MAKE_DEB="${MAKE_DEB:-0}"
 REQUIRE_DEB="${REQUIRE_DEB:-0}"
-MAKE_APPIMAGE="${MAKE_APPIMAGE:-0}"
 
-# nfpm/DEB versions must start with a digit and cannot contain the git-describe
-# hyphens; turn "0.1.0-3-gabc-dirty" into "0.1.0.3.gabc.dirty".
+# Numeric semver for bundle plists / DEBs / wails.yaml project.version.
+SEMVER="${VERSION%%-*}"
+if [[ "$SEMVER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    :
+elif [[ "$SEMVER" =~ ^[0-9]+\.[0-9]+$ ]]; then
+    SEMVER="${SEMVER}.0"
+else
+    SEMVER="0.1.0"
+fi
+
 PKG_VERSION="$(printf '%s' "$VERSION" | sed 's/-/./g')"
 case "$PKG_VERSION" in
     [0-9]*) ;;
     *) PKG_VERSION="0.0.0.${PKG_VERSION}" ;;
 esac
-
-print_native_instructions() {
-    cat <<'EOF'
-
-The desktop app bundles native webview libraries, so package it on the target
-OS. Native commands:
-
-  Windows (PowerShell, from the repo root):
-    cd desktop
-    wails3 build
-    wails3 task windows:create:nsis:installer
-    # -> bin\audiliberate.exe
-    # -> bin\audiliberate-amd64-installer.exe (NSIS; installs WebView2 if needed)
-
-  macOS (from the repo root):
-    cd desktop
-    wails3 task package                 # -> bin/audiliberate.app (ad-hoc signed)
-    wails3 task darwin:package:dmg      # -> bin/audiliberate.dmg (macOS only)
-    # Sign/notarize with Developer ID: wails3 task darwin:sign:notarize
-
-  Cross-compiling desktop binaries from Linux is possible with Wails' Docker
-  image (`wails3 task setup:docker`) but signing, notarization, DMG creation,
-  and NSIS installers still require the native OS. This script deliberately
-  does not pretend otherwise.
-EOF
-}
-
-if [ "$OS" != "Linux" ]; then
-    echo "This script packages the Linux desktop build; host is ${OS}."
-    print_native_instructions
-    exit 0
-fi
 
 for tool in go wails3 npm; do
     if ! command -v "$tool" >/dev/null 2>&1; then
@@ -93,84 +73,145 @@ for tool in go wails3 npm; do
 done
 
 ARCH="$(go env GOARCH)"
-BUNDLE="audiliberate-desktop_${VERSION}_linux_${ARCH}"
 
-rm -rf "$OUT_DIR"
-mkdir -p "$OUT_DIR/stage/$BUNDLE"
+# Restore stamped manifest files on exit so local builds leave git status clean.
+TMP_BACKUP="$(mktemp -d)"
+cp desktop/wails.yaml "$TMP_BACKUP/wails.yaml"
+cp desktop/build/darwin/Info.plist "$TMP_BACKUP/Info.plist"
+restore_manifests() {
+    cp "$TMP_BACKUP/wails.yaml" desktop/wails.yaml
+    cp "$TMP_BACKUP/Info.plist" desktop/build/darwin/Info.plist
+    rm -rf "$TMP_BACKUP"
+}
+trap restore_manifests EXIT
 
-echo "Building desktop app ${VERSION} (tags: ${TAGS:-none})"
-BUILD_ARGS=(build)
-if [ -n "$TAGS" ]; then
-    BUILD_ARGS+=(-tags "$TAGS")
-fi
-(cd desktop && wails3 "${BUILD_ARGS[@]}")
+stamp_version() {
+    local wails_tmp="$TMP_BACKUP/wails.yaml.stamped"
+    awk -v semver="$SEMVER" -v ver="$VERSION" '
+        /^  version:/ { print "  version: " semver; next }
+        /main\.Version=/ { print "    - main.Version=" ver; next }
+        { print }
+    ' desktop/wails.yaml > "$wails_tmp"
+    mv "$wails_tmp" desktop/wails.yaml
 
-if [ ! -x "desktop/bin/audiliberate" ]; then
-    echo "error: desktop/bin/audiliberate was not produced" >&2
-    exit 1
-fi
+    local plist_tmp="$TMP_BACKUP/Info.plist.stamped"
+    awk -v semver="$SEMVER" '
+        {
+            if (prev ~ /CFBundleVersion|CFBundleShortVersionString/) {
+                sub(/<string>[^<]*<\/string>/, "<string>" semver "</string>")
+            }
+            print
+            prev = $0
+        }
+    ' desktop/build/darwin/Info.plist > "$plist_tmp"
+    mv "$plist_tmp" desktop/build/darwin/Info.plist
+}
 
-cp desktop/bin/audiliberate "$OUT_DIR/stage/$BUNDLE/"
-cp desktop/build/linux/audiliberate.desktop "$OUT_DIR/stage/$BUNDLE/"
-cp desktop/build/appicon.png "$OUT_DIR/stage/$BUNDLE/audiliberate.png"
-cp README.md "$OUT_DIR/stage/$BUNDLE/"
-cp docs/PACKAGING.md "$OUT_DIR/stage/$BUNDLE/"
+verify_dmg() {
+    local dmg="$1"
+    if [ ! -s "$dmg" ]; then
+        echo "error: empty or missing DMG: $dmg" >&2
+        exit 1
+    fi
+    local trailer
+    trailer="$(tail -c 512 "$dmg" | head -c 4 || true)"
+    if [ "$trailer" != "koly" ]; then
+        echo "error: $dmg lacks UDIF koly trailer (got '$trailer')" >&2
+        exit 1
+    fi
+}
 
-tar -C "$OUT_DIR/stage" -czf "$OUT_DIR/${BUNDLE}.tar.gz" "$BUNDLE"
-rm -rf "$OUT_DIR/stage"
+verify_appimage() {
+    local img="$1"
+    if [ ! -s "$img" ]; then
+        echo "error: empty or missing AppImage: $img" >&2
+        exit 1
+    fi
+    local magic
+    magic="$(od -An -tx1 -N 11 "$img" | tr -d ' \n')"
+    # ELF magic (7f454c46) + AppImage type-2 magic at offset 8 (414902)
+    case "$magic" in
+        7f454c46????????414902) ;;
+        *)
+            echo "error: $img is not a valid type-2 AppImage ELF (header=$magic)" >&2
+            exit 1
+            ;;
+    esac
+}
 
-if [ "$MAKE_DEB" = "1" ]; then
-    echo "Building DEB package"
-    if (
-        export VERSION="$PKG_VERSION"
-        export GOARCH="$ARCH"
-        export GIT_COMMITTER_NAME="${GIT_COMMITTER_NAME:-${GIT_AUTHOR_NAME:-Audiliberate}}"
-        export GIT_COMMITTER_EMAIL="${GIT_COMMITTER_EMAIL:-${GIT_AUTHOR_EMAIL:-noreply@users.noreply.github.com}}"
-        cd desktop
-        wails3 tool package \
-            -name audiliberate \
-            -format deb \
-            -config ./build/linux/nfpm/nfpm.yaml \
-            -out "$OUT_DIR"
-    ); then
-        # Wails always writes <name>.deb; add the version/arch for releases so it
-        # cannot collide with other artifacts or releases.
-        if [ ! -f "$OUT_DIR/audiliberate.deb" ]; then
-            echo "warning: DEB packaging reported success but no audiliberate.deb exists" >&2
-        else
-            mv "$OUT_DIR/audiliberate.deb" \
-                "$OUT_DIR/audiliberate_${PKG_VERSION}_${ARCH}.deb"
+stamp_version
+rm -rf "$OUT_DIR" desktop/.wails/build/*/assets
+mkdir -p "$OUT_DIR"
+
+if [ "$MAKE_DMG" = "1" ]; then
+    echo "Building macOS universal DMG (purego, v${VERSION})..."
+    rm -f desktop/bin/audiliberate*.dmg
+    (cd desktop && WAILS_EXP_USE_WAKE=1 CGO_ENABLED=0 wails3 build macos)
+
+    DMG_SRC=""
+    for candidate in desktop/bin/audiliberate.signed.dmg desktop/bin/audiliberate.dmg; do
+        if [ -f "$candidate" ]; then
+            DMG_SRC="$candidate"
+            break
         fi
-        echo "  DEB written to $OUT_DIR"
+    done
+    if [ -z "$DMG_SRC" ]; then
+        DMG_SRC="$(find desktop/bin -maxdepth 1 -name '*.dmg' | head -n1 || true)"
+    fi
+    if [ -z "$DMG_SRC" ] || [ ! -f "$DMG_SRC" ]; then
+        echo "error: no .dmg produced in desktop/bin" >&2
+        exit 1
+    fi
+    DMG_DEST="$OUT_DIR/audiliberate-desktop_${VERSION}_macos_universal.dmg"
+    cp "$DMG_SRC" "$DMG_DEST"
+    verify_dmg "$DMG_DEST"
+    echo "  DMG verified: $DMG_DEST"
+fi
+
+if [ "$OS" = "Linux" ] && [ "$MAKE_APPIMAGE" = "1" ]; then
+    echo "Building Linux ${ARCH} AppImage (purego + gtk3, v${VERSION})..."
+    rm -f desktop/bin/audiliberate*.AppImage
+    (cd desktop && WAILS_EXP_USE_WAKE=1 CGO_ENABLED=0 wails3 build linux)
+
+    APPIMAGE_SRC=""
+    if [ -f desktop/bin/audiliberate.AppImage ]; then
+        APPIMAGE_SRC="desktop/bin/audiliberate.AppImage"
     else
-        echo "warning: DEB packaging failed (install nfpm support / check metadata)" >&2
+        APPIMAGE_SRC="$(find desktop/bin -maxdepth 1 -name '*.AppImage' | head -n1 || true)"
+    fi
+    if [ -z "$APPIMAGE_SRC" ] || [ ! -f "$APPIMAGE_SRC" ]; then
+        echo "error: no .AppImage produced in desktop/bin" >&2
+        exit 1
+    fi
+    APPIMAGE_DEST="$OUT_DIR/audiliberate-desktop_${VERSION}_linux_${ARCH}.AppImage"
+    cp "$APPIMAGE_SRC" "$APPIMAGE_DEST"
+    chmod 0755 "$APPIMAGE_DEST"
+    verify_appimage "$APPIMAGE_DEST"
+    echo "  AppImage verified: $APPIMAGE_DEST"
+fi
+
+if [ "$OS" = "Linux" ] && [ "$MAKE_DEB" = "1" ]; then
+    echo "Building Linux ${ARCH} DEB (v${PKG_VERSION})..."
+    rm -f desktop/bin/audiliberate*.deb
+    if (cd desktop && WAILS_EXP_USE_WAKE=1 CGO_ENABLED=0 wails3 build linux-deb); then
+        DEB_SRC="$(find desktop/bin -maxdepth 1 -name '*.deb' | head -n1 || true)"
+        if [ -n "$DEB_SRC" ] && [ -f "$DEB_SRC" ]; then
+            cp "$DEB_SRC" "$OUT_DIR/audiliberate_${PKG_VERSION}_${ARCH}.deb"
+            echo "  DEB written: $OUT_DIR/audiliberate_${PKG_VERSION}_${ARCH}.deb"
+        elif [ "$REQUIRE_DEB" = "1" ]; then
+            echo "error: no .deb produced in desktop/bin" >&2
+            exit 1
+        fi
+    else
+        echo "warning: DEB packaging failed" >&2
         if [ "$REQUIRE_DEB" = "1" ]; then
             exit 1
         fi
     fi
 fi
 
-if [ "$MAKE_APPIMAGE" = "1" ]; then
-    echo "Building AppImage (downloads linuxdeploy; best effort)"
-    APPIMAGE_ARGS=(task linux:create:appimage)
-    if [ -n "$TAGS" ]; then
-        APPIMAGE_ARGS+=("EXTRA_TAGS=$TAGS")
-    fi
-    if (cd desktop && APPIMAGE_EXTRACT_AND_RUN=1 wails3 "${APPIMAGE_ARGS[@]}"); then
-        if [ -f desktop/bin/audiliberate.AppImage ]; then
-            cp desktop/bin/audiliberate.AppImage \
-                "$OUT_DIR/audiliberate-desktop_${VERSION}_linux_${ARCH}.AppImage"
-            echo "  AppImage written to $OUT_DIR"
-        else
-            echo "warning: AppImage task succeeded but no desktop/bin/audiliberate.AppImage found" >&2
-        fi
-    else
-        echo "warning: AppImage build failed (linuxdeploy download or packaging); continuing" >&2
-    fi
-fi
-
 shopt -s nullglob
-DIST_FILES=("$OUT_DIR"/*.tar.gz "$OUT_DIR"/*.deb "$OUT_DIR"/*.AppImage)
+DIST_FILES=("$OUT_DIR"/*.dmg "$OUT_DIR"/*.AppImage "$OUT_DIR"/*.deb)
 if [ "${#DIST_FILES[@]}" -gt 0 ]; then
     if command -v sha256sum >/dev/null 2>&1; then
         (cd "$OUT_DIR" && sha256sum "${DIST_FILES[@]##*/}" > SHA256SUMS)
@@ -180,7 +221,7 @@ if [ "${#DIST_FILES[@]}" -gt 0 ]; then
 fi
 
 echo
-echo "Artifacts:"
+echo "Desktop artifacts:"
 if [ "${#DIST_FILES[@]}" -gt 0 ]; then
     ls -lh "${DIST_FILES[@]}"
 else
@@ -190,5 +231,3 @@ if [ -f "$OUT_DIR/SHA256SUMS" ]; then
     echo
     cat "$OUT_DIR/SHA256SUMS"
 fi
-
-print_native_instructions

@@ -72,7 +72,7 @@ func (c *Client) request(ctx context.Context, method, rawURL string, body []byte
 		// Some Audible endpoints accept or prefer a fresh bearer token even
 		// when the request is signed. Include it when we have one.
 		if c.Auth.AccessTokenValid() {
-			req.Header.Set("x-amz-access-token", c.Auth.File.AccessToken)
+			req.Header.Set("x-amz-access-token", c.Auth.AccessToken())
 		}
 	} else {
 		if !c.Auth.AccessTokenValid() && c.Auth.File.RefreshToken != "" {
@@ -80,10 +80,11 @@ func (c *Client) request(ctx context.Context, method, rawURL string, body []byte
 				return nil, nil, err
 			}
 		}
-		if c.Auth.File.AccessToken == "" {
+		tok := c.Auth.AccessToken()
+		if tok == "" {
 			return nil, nil, fmt.Errorf("audible: no access token or signing key")
 		}
-		req.Header.Set("x-amz-access-token", c.Auth.File.AccessToken)
+		req.Header.Set("x-amz-access-token", tok)
 	}
 	for k, v := range headers {
 		req.Header.Set(k, v)
@@ -119,7 +120,8 @@ func postForm(ctx context.Context, rawURL string, form map[string]string) ([]byt
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("User-Agent", "Audible/"+AppVersion)
-	resp, err := http.DefaultClient.Do(req)
+	client := &http.Client{Timeout: 60 * time.Second}
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, 0, err
 	}

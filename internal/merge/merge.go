@@ -5,8 +5,11 @@ package merge
 import (
 	"bufio"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
+	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/Eyevinn/mp4ff/mp4"
@@ -53,6 +56,9 @@ func M4B(parts []string, meta Metadata, outPath string) (*Result, error) {
 	movieDuration := uint64(totalDuration*movieTimescale + 0.5)
 
 	chapters, chapterBytes, chapterSizes, chapterDurs := buildChapters(ps)
+	if shouldUseAPIChapters(chapters, meta.Chapters) {
+		chapters, chapterBytes, chapterSizes, chapterDurs = buildChaptersFromAPI(meta.Chapters, totalDuration)
+	}
 	meta.fillFromTags(first.tags)
 	if meta.Cover == nil && first.cover != nil {
 		meta.Cover = first.cover
@@ -76,9 +82,10 @@ func M4B(parts []string, meta Metadata, outPath string) (*Result, error) {
 				audioDuration += uint64(p.stbl.Stts.SampleCount[i]) * uint64(p.stbl.Stts.SampleTimeDelta[i])
 			}
 		} else {
-			audioSttsCount = append(audioSttsCount, uint32(len(p.samples)))
+			n := p.stbl.Stsz.GetNrSamples()
+			audioSttsCount = append(audioSttsCount, n)
 			audioSttsDelta = append(audioSttsDelta, 1024)
-			audioDuration += uint64(len(p.samples)) * 1024
+			audioDuration += uint64(n) * 1024
 		}
 	}
 
@@ -110,14 +117,14 @@ func M4B(parts []string, meta Metadata, outPath string) (*Result, error) {
 	audioMinf.AddChild(dinf(first))
 	audioMinf.AddChild(audioStbl)
 	audioMdia := mp4.NewMdiaBox()
-	audioMdia.AddChild(&mp4.MdhdBox{Version: 0, Timescale: first.timescale, Duration: audioDuration})
+	audioMdia.AddChild(&mp4.MdhdBox{Version: boxVersion(audioDuration), Timescale: first.timescale, Duration: audioDuration})
 	audioMdia.AddChild(&mp4.HdlrBox{HandlerType: "soun", Name: "SoundHandler"})
 	audioMdia.AddChild(audioMinf)
 	audioTrak := mp4.NewTrakBox()
-	audioTrak.AddChild(&mp4.TkhdBox{Version: 0, Flags: 3, TrackID: 1, Duration: movieDuration, Volume: mp4.Fixed16(0x0100)})
+	audioTrak.AddChild(&mp4.TkhdBox{Version: boxVersion(movieDuration), Flags: 3, TrackID: 1, Duration: movieDuration, Volume: mp4.Fixed16(0x0100)})
 
 	chapterPart := firstPartWithText(ps)
-	chapterTrack := chapterPart != nil && len(chapterSizes) > 0
+	chapterTrack := len(chapterSizes) > 0
 	const chapterTrackID = 2
 	if chapterTrack {
 		tref := &mp4.TrefBox{}
@@ -138,7 +145,11 @@ func M4B(parts []string, meta Metadata, outPath string) (*Result, error) {
 			_ = i
 		}
 		chapterStbl := mp4.NewStblBox()
-		chapterStbl.AddChild(chapterPart.chapterStbl.Stsd)
+		if chapterPart != nil {
+			chapterStbl.AddChild(chapterPart.chapterStbl.Stsd)
+		} else {
+			chapterStbl.AddChild(defaultChapterStsd())
+		}
 		chapterStbl.AddChild(&mp4.SttsBox{SampleCount: chapterSttsCount, SampleTimeDelta: chapterSttsDelta})
 		chapterStsc := &mp4.StscBox{}
 		_ = chapterStsc.AddEntry(1, 1, 1)
@@ -148,17 +159,24 @@ func M4B(parts []string, meta Metadata, outPath string) (*Result, error) {
 		chapterStbl.AddChild(chapterCo64)
 
 		chapterMinf := mp4.NewMinfBox()
-		if gmhd := findGmhd(chapterPart); gmhd != nil {
-			chapterMinf.AddChild(gmhd)
+		if chapterPart != nil {
+			if gmhd := findGmhd(chapterPart); gmhd != nil {
+				chapterMinf.AddChild(gmhd)
+			} else {
+				chapterMinf.AddChild(defaultChapterGmhd())
+			}
+			chapterMinf.AddChild(dinf(chapterPart))
+		} else {
+			chapterMinf.AddChild(defaultChapterGmhd())
+			chapterMinf.AddChild(dinf(first))
 		}
-		chapterMinf.AddChild(dinf(chapterPart))
 		chapterMinf.AddChild(chapterStbl)
 		chapterMdia := mp4.NewMdiaBox()
-		chapterMdia.AddChild(&mp4.MdhdBox{Version: 0, Timescale: 1000, Duration: chapterTotal})
+		chapterMdia.AddChild(&mp4.MdhdBox{Version: boxVersion(chapterTotal), Timescale: 1000, Duration: chapterTotal})
 		chapterMdia.AddChild(&mp4.HdlrBox{HandlerType: "text", Name: "ChapterHandler"})
 		chapterMdia.AddChild(chapterMinf)
 		chapterTrak = mp4.NewTrakBox()
-		chapterTrak.AddChild(&mp4.TkhdBox{Version: 0, Flags: 3, TrackID: chapterTrackID, Duration: movieDuration})
+		chapterTrak.AddChild(&mp4.TkhdBox{Version: boxVersion(movieDuration), Flags: 3, TrackID: chapterTrackID, Duration: movieDuration})
 		chapterTrak.AddChild(chapterMdia)
 	}
 
@@ -167,7 +185,7 @@ func M4B(parts []string, meta Metadata, outPath string) (*Result, error) {
 		nextTrackID = 3
 	}
 	mvhd := &mp4.MvhdBox{
-		Version:     0,
+		Version:     boxVersion(movieDuration),
 		Timescale:   movieTimescale,
 		Duration:    movieDuration,
 		NextTrackID: nextTrackID,
@@ -224,9 +242,14 @@ func M4B(parts []string, meta Metadata, outPath string) (*Result, error) {
 	if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
 		return nil, err
 	}
-	tmp := outPath + ".tmp"
-	f, err := os.Create(tmp)
+	f, err := os.CreateTemp(filepath.Dir(outPath), ".audiliberate-merge-*.tmp")
 	if err != nil {
+		return nil, err
+	}
+	tmp := f.Name()
+	if err := f.Chmod(0o644); err != nil {
+		f.Close()
+		_ = os.Remove(tmp)
 		return nil, err
 	}
 	w := bufio.NewWriterSize(f, 1<<20)
@@ -282,13 +305,23 @@ func M4B(parts []string, meta Metadata, outPath string) (*Result, error) {
 		os.Remove(tmp)
 		return nil, err
 	}
-	fi, _ := os.Stat(outPath)
+	fi, err := os.Stat(outPath)
+	if err != nil {
+		return nil, err
+	}
 	return &Result{
 		Bytes:    fi.Size(),
 		Duration: totalDuration,
 		Chapters: len(chapters),
 		HasCover: meta.Cover != nil,
 	}, nil
+}
+
+func boxVersion(dur uint64) byte {
+	if dur > math.MaxUint32 {
+		return 1
+	}
+	return 0
 }
 
 func smhd(p *part) mp4.Box {
@@ -374,6 +407,121 @@ func buildChapters(parts []*part) ([]Chapter, []byte, []uint32, []uint32) {
 		partOffset += partDur
 	}
 	return chapters, data, sizes, durations
+}
+
+func isGenericChapterTitle(title string) bool {
+	t := strings.TrimSpace(title)
+	if t == "" {
+		return true
+	}
+	for _, prefix := range []string{"Part ", "Chapter "} {
+		if strings.HasPrefix(t, prefix) {
+			if _, err := strconv.Atoi(strings.TrimSpace(strings.TrimPrefix(t, prefix))); err == nil {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func shouldUseAPIChapters(embedded, api []Chapter) bool {
+	if len(api) == 0 {
+		return false
+	}
+	if len(embedded) == 0 {
+		return true
+	}
+	allGeneric := true
+	for _, c := range embedded {
+		if !isGenericChapterTitle(c.Title) {
+			allGeneric = false
+			break
+		}
+	}
+	if !allGeneric {
+		return false
+	}
+	for _, c := range api {
+		if !isGenericChapterTitle(c.Title) {
+			return true
+		}
+	}
+	return len(api) > len(embedded)
+}
+
+func buildChaptersFromAPI(api []Chapter, totalDuration float64) ([]Chapter, []byte, []uint32, []uint32) {
+	sorted := append([]Chapter(nil), api...)
+	sort.SliceStable(sorted, func(i, j int) bool {
+		return sorted[i].Start < sorted[j].Start
+	})
+	const timescale = 1000
+	var (
+		chapters  []Chapter
+		data      []byte
+		sizes     []uint32
+		durations []uint32
+	)
+	for i, ch := range sorted {
+		start := ch.Start
+		if start < 0 {
+			start = 0
+		}
+		if totalDuration > 0 && start > totalDuration {
+			start = totalDuration
+		}
+		end := totalDuration
+		if i+1 < len(sorted) {
+			nextStart := sorted[i+1].Start
+			if nextStart > start && (totalDuration <= 0 || nextStart <= totalDuration) {
+				end = nextStart
+			} else if totalDuration <= 0 {
+				end = start + 1
+			} else {
+				end = start
+			}
+		}
+		durMs := uint32((end-start)*timescale + 0.5)
+		if durMs == 0 {
+			durMs = 1
+		}
+		title := strings.TrimSpace(ch.Title)
+		if title == "" {
+			title = fmt.Sprintf("Chapter %d", i+1)
+		}
+		chapters = append(chapters, Chapter{Start: start, Title: title})
+		durations = append(durations, durMs)
+		sample := chapterSample(title)
+		data = append(data, sample...)
+		sizes = append(sizes, uint32(len(sample)))
+	}
+	return chapters, data, sizes, durations
+}
+
+func defaultChapterStsd() *mp4.StsdBox {
+	entry := mp4.NewTextSampleEntryBox("text")
+	entry.DataReferenceIndex = 1
+	entry.DefaultStyle = mp4.TextStyleRecord{
+		FontID:        1,
+		FontSize:      12,
+		TextColorRGBA: [4]byte{255, 255, 255, 255},
+	}
+	ftab := &mp4.FtabBox{
+		Fonts: []mp4.FontRecord{{ID: 1, Name: "Sans-Serif"}},
+	}
+	entry.Ftab = ftab
+	entry.Children = []mp4.Box{ftab}
+	stsd := mp4.NewStsdBox()
+	stsd.AddChild(entry)
+	return stsd
+}
+
+func defaultChapterGmhd() mp4.Box {
+	gmhd := mp4.NewGenericContainerBox("gmhd")
+	gmhd.AddChild(&mp4.GminBox{
+		GraphicsMode: 0x40,
+		Opcolor:      [3]uint16{0x8000, 0x8000, 0x8000},
+	})
+	return gmhd
 }
 
 func chapterSample(title string) []byte {

@@ -1,222 +1,121 @@
-# Audiliberate
+<div align="center">
+  <img src="docs/assets/icon.png" width="96" height="96" alt="Audiliberate icon"/>
+  <h1>Audiliberate</h1>
+  <p><strong>Your Audible library, liberated to lossless <code>.m4b</code> audiobooks.</strong></p>
+  <p>Native desktop app and CLI written in pure Go + Wails v3 — zero FFmpeg, zero Python, zero <code>audible-cli</code>.</p>
+  <p>
+    <a href="https://crueber.github.io/audiliberate/">Website</a> ·
+    <a href="https://github.com/crueber/audiliberate/releases/latest">Download</a> ·
+    <a href="#how-it-works">How It Works</a> ·
+    <a href="#developer-info">Developer Info</a> ·
+    <a href="docs/DEVELOPMENT.md">Full CLI &amp; Dev Guide</a> ·
+    <a href="LICENSE">MIT License</a>
+  </p>
+</div>
 
-A native desktop app that turns an Audible library into tagged, chaptered
-`.m4b` files. Go + Wails v3, with an in-house Audible client and a pure-Go
-AAX/AAXC decryptor.
+<p align="center">
+  <img src="docs/assets/screenshot-library.png" alt="Audiliberate Recent 20 books view showing the 1. Download → 2. Convert → 3. Move workflow"/>
+</p>
 
-**Status:** M0 validated, M1 shell built, M2 client proved for AAX and AAXC,
-and the DB/sync/reconcile/merged‑multipart pipeline is working. See
-[PLAN.md](PLAN.md) for the architecture, milestones, and progress log.
+---
 
-## Start here: download, open, sign in, sync, run
+## Why Audiliberate?
 
-1. **Download** the release for your OS (Windows installer/zip, macOS `.app`,
-   or the Linux AppImage/DEB/tar.gz) from the releases page.
-2. **Open Audiliberate.** It starts on a welcome screen — no terminal, flags,
-   or config file to edit.
-3. **Press “Sign in to Audible”.** The desktop app does device registration
-   itself: your browser opens on Amazon, you sign in, and you paste the final
-   `amazon.com/ap/maplanding` address back into the window. There is exactly one
-   sign-in screen, and you can reopen it later from the Auth card or Settings.
-4. **Press “Sync my library”, then “Run all”.** Books are downloaded,
-   decrypted, tagged, and written as one `.m4b` per book. After that the
-   default nightly schedule (03:30) keeps the library current on its own.
+- **100% lossless M4B output:** Audible's `.aax` and `.aaxc` files already contain AAC audio wrapped in AES-128-CBC DRM. Audiliberate decrypts audio frames in place via Go's hardware-accelerated `crypto/aes` and remuxes them untouched with `mp4ff` — no re-encoding, zero quality loss, and conversions finish in seconds.
+- **Intentional 3-step control:** Displays the **last 20 books** added to your account (plus an **All Books** toggle and instant filter). Click books to select them, then press **1. Download**, **2. Convert**, and **3. Move**.
+- **One clean `.m4b` per book:** Multipart audiobooks automatically try Audible's whole-book AAXC first and seamlessly merge child AAX parts if needed — preserving chapters, cover art, series, narrators, and tags.
+- **Organized `Author/Book` folders:** Moves completed files to `<destination>/<Author>/<Book>/<Book>.m4b` (customizable in Settings with live preview).
+- **Zero third-party dependencies at runtime:** Owns its Audible PKCE login, RSA-signed API client, license downloader, decryptor, MP4 muxer, and SQLite state. Native OS webview window with zero open localhost ports.
 
-Nothing above needs the CLI, Python, ffmpeg, or `audible-cli`.
+---
 
-**Sensible defaults, zero configuration.** Change any of these in Settings:
+## How it works
 
-| What | Default |
+1. **Download & open** Audiliberate (macOS Universal `.dmg`, Linux `.AppImage`, or Windows installer).
+2. **Sign in once** from the welcome screen — your browser opens Amazon's PKCE login and stores device credentials locally in SQLite (`0600`). *(Have an existing `audible.json`? Use **Settings → Import audible.json**.)*
+3. **Click books to select**, then step across the toolbar:
+   - **1. Download** — pulls encrypted AAXC/AAX sources, voucher keys, and cover art into staging with live MB progress.
+   - **2. Convert** — decrypts & muxes into one tagged, chaptered `.m4b` per book (supports 64-bit duration boxes for 27+ hour epics).
+   - **3. Move** — verifies size, files books cleanly under `Author/Book`, and cleans up staging.
+
+<p align="center">
+  <img src="docs/assets/screenshot-settings.png" width="840" alt="Audiliberate Settings with live Author/Book naming preview and marketplace picker"/>
+</p>
+
+### Sensible defaults
+
+| Setting | Default |
 | --- | --- |
-| Marketplace | `us` (Australia, Brazil, Canada, France, Germany, India, Italy, Japan, Spain, UK are in the picker) |
-| Library | `~/Audiobooks` (created on first launch) |
-| Staging | the per-user cache dir (`~/.cache/audiliberate/work`, `~/Library/Caches/...` on macOS, `%LocalAppData%` on Windows) |
-| Database | the per-user config dir (`~/.config/audiliberate/audiliberate.db` on Linux) |
-| Schedule | daily incremental run at 03:30 local, catch up after launch |
+| **Marketplace** | `us` (`au`, `br`, `ca`, `de`, `es`, `fr`, `in`, `it`, `jp`, `uk` in Settings) |
+| **Destination folder** | `~/Audiobooks` formatted as `{author}/{title}/{title}.m4b` |
+| **Staging folder** | Per-user cache (`~/Library/Caches/audiliberate/work` on macOS, `~/.cache/audiliberate/work` on Linux, `%LocalAppData%` on Windows) |
+| **Database** | Per-user config dir (`audiliberate.db`, mode `0600`) |
 
-Folders are created when needed. If a default cannot be used (for example an
-unwritable home folder) the window shows a short message with the fix instead of
-quitting, and the app still opens.
+---
 
-## What works today
+## Install
 
-- `internal/aax` — AAX `adrm` key derivation, AAXC voucher decrypt, AES‑128‑CBC
-  per-sample decryption (length‑preserving).
-- `internal/mp4` — box tree + `stsz`/`stsc`/`stco`/`co64` sample walker.
-- `cmd/aaxdecrypt` — decrypt an AAX/AAXC and emit a playable M4B without
-  ffmpeg/mp4v2. Verified: decoded PCM MD5 matches ffmpeg; chapters/cover/tags
-  survive.
-- `cmd/mkaaxc` — synthetic AAXC fixture builder for tests.
-- `internal/audible` + `cmd/audibleprobe` — auth file import, RSA‑SHA256 request
-  signing, library pagination, signed AAX CDN URL, streaming download, and the
-  per‑file AAXC license/voucher request. No audible-cli/Python/SDK.
-- `internal/audible` login — external-browser PKCE device registration with the
-  current device profile (app 4.60 / iOS 26.2 / 40‑char serial). The desktop
-  app runs this from its welcome screen.
-- `internal/store` — SQLite (pure Go) for auth, books, parts, sync state, and
-  reconciliation. The device key/tokens live here, not in `~/.audible`.
-- `internal/decrypt` + `internal/merge` + `internal/pipeline` +
-  `cmd/audiliberate` — DB → license → download → decrypt → verify → merge
-  (multipart) → move. Incremental sync pulls only new purchases; reconciliation
-  links existing files.
-- `desktop/` — Wails v3 native app with a first-run welcome/sign-in screen, Now /
-  Library / Settings screens, live run log/progress, native file/folder pickers,
-  and the device login flow. No HTTP server, no ports.
+Pre-built binaries and installers are published on [Releases](https://github.com/crueber/audiliberate/releases/latest) with `SHA256SUMS`:
 
-## Build
+- **macOS (Apple Silicon & Intel Universal):** `audiliberate-desktop_<version>_macos_universal.dmg` — drag `Audiliberate` into `Applications`.
+- **Linux (`x86_64`):** `audiliberate-desktop_<version>_linux_amd64.AppImage` — `chmod +x` and run (`libwebkit2gtk-4.1-0` / `libgtk-3-0`).
+- **Windows (`amd64`):** NSIS installer or portable `.zip`.
+- **Headless CLI (`audiliberate`):** Linux, macOS, and Windows archives/binaries (`amd64` & `arm64`) for servers and NAS automation.
+
+---
+
+## Developer Info
+
+Audiliberate is written in **Go (`1.27`)** with a **Wails v3.1.0 (`purego`)** desktop shell and pure-Go SQLite (`modernc.org/sqlite`) + MP4 (`github.com/Eyevinn/mp4ff`) stack. No CGo is required for CLI or purego macOS/Linux desktop builds.
+
+### Architecture
+
+```
+internal/audible    In-house auth, PKCE login, RSA-SHA256 signing, library/children, AAX/AAXC licensing & downloads
+internal/aax        AAX adrm key derivation, AAXC voucher keys, AES-128-CBC sample decryptor
+internal/mp4        Lightweight bounds-checked ISO BMFF box & sample-table reader
+internal/decrypt    In-place AAX/AAXC -> M4B decryptor
+internal/merge      mp4ff-based multipart merger, 64-bit durations, chapters, iTunes tags & cover art
+internal/store      Pure-Go SQLite auth, books, parts, incremental sync, staged paths & reconciliation
+internal/pipeline   Independent Download / Convert / Move stages, naming templates & cover fetch
+cmd/audiliberate    Headless CLI (sync, list, run, download, convert, move, reconcile, verify, daemon)
+cmd/audiblelogin    Standalone CLI PKCE device registration
+desktop/            Wails v3.1.0 native desktop app, bindings, TypeScript frontend & Wake packaging manifest
+```
+
+### Build, test, and package
 
 ```bash
-# Go engine / probes
-go test ./...
-go build -o bin/audibleprobe ./cmd/audibleprobe
-go build -o bin/aaxdecrypt ./cmd/aaxdecrypt
+# Vet, race-test, and build core Go modules & CLI
+go vet ./...
+go test -race -count=1 ./...
+go build ./...
 
-# Native app (Linux, legacy GTK3 + WebKit2GTK 4.1 on this box)
+# Desktop tests & pure-Go run/package (CGO_ENABLED=0)
 cd desktop
-wails3 build -tags gtk3
+CGO_ENABLED=0 go test -tags purego -race -count=1 ./...
+WAILS_EXP_USE_WAKE=1 wails3 build macos   # -> bin/audiliberate.signed.dmg (works on Linux & macOS)
+WAILS_EXP_USE_WAKE=1 wails3 build linux   # -> bin/audiliberate.AppImage (on Linux)
+
+# Full release artifact matrices -> dist/cli/ and dist/desktop/
+../scripts/packaging/build-cli.sh
+../scripts/packaging/build-desktop.sh
 ```
 
-On a distro with WebKitGTK 6.0, omit `-tags gtk3`.
+### Security & storage notes
 
-## Native app
+- **Database as source of truth:** Device keys, OAuth tokens, activation bytes, and book state live in SQLite (`0600` file inside `0700` dir) with no extra passphrase encryption layered on top; `~/.audible/audible.json` is an import-only migration path.
+- **No runtime subprocesses or localhost server:** The desktop app communicates directly with the native webview via Wails bindings, and all Audible crypto/media operations execute in pure Go.
 
-```bash
-cd desktop
-wails3 build -tags gtk3   # WebKitGTK 6.0 users can omit the tag
-./bin/audiliberate
-```
+### More documentation
 
-Double-clicking the built app opens the window; only the login item uses
-`--hidden` to start in the tray. Paths and preferences live in
-`config.json` in the per-user config dir (Linux `~/.config/audiliberate/`),
-alongside `audiliberate.db` for auth, books, and sync state. The welcome screen
-registers a device into the DB directly; **Settings → Import audible.json**
-stays as a migration path for an existing `audible-cli` auth file. Neither
-needs a restart: the Now screen reloads with the book count and next run as soon
-as sign-in finishes.
+- **[Full Developer & Headless CLI Guide](docs/DEVELOPMENT.md)** — all CLI commands, server/headless setup, smoke tests, and protocol probes.
+- **[Packaging & Release Guide](docs/PACKAGING.md)** — Forgejo/GitHub CI, pure-Go DMG & AppImage details, Gatekeeper/notarization, and WebView2.
+- **[Desktop Shell README](desktop/README.md)** — Wails layout, defaults, and frontend structure.
+- **[Headless CLI Scheduler](docs/SCHEDULER.md)** & **[Architecture Plan](PLAN.md)**.
 
-## End-to-end smoke test
+---
 
-```bash
-# one book from the DB (multipart parents use whole-book AAXC)
-./bin/audiliberate run -asin B00QU3YIQS -library ~/Audiobooks
+## License
 
-# verify
-./bin/audiliberate verify -file ~/Audiobooks/.../book.m4b
-```
-
-`cmd/audibleprobe`, `cmd/aaxdecrypt`, and `cmd/mergetest` are developer spikes
-for protocol/media investigation; they can still take an auth file or voucher
-explicitly if you need to probe one endpoint.
-
-## Scheduling and desktop integration
-
-The native app can replace the old `latest.sh` cron:
-
-- nightly/incremental schedule (default 03:30), missed-run catch-up, or interval
-- system tray: Show, Run now, Stop, Open Library, Quit
-- close-to-tray so the scheduler keeps running
-- launch-at-login (Wails autostart, started with `--hidden`)
-- headless `audiliberate daemon -schedule 03:30` for a NAS/systemd
-
-See [docs/SCHEDULER.md](docs/SCHEDULER.md).
-
-## Appendix: headless / server setup (optional)
-
-**You do not need this for the desktop app — it registers the device for you.**
-This is for servers, containers, and scripted installs where there is no
-window. `cmd/audiblelogin` is unchanged and unsupported by the desktop
-first-run flow.
-
-```bash
-go build -o bin/audiblelogin ./cmd/audiblelogin
-
-# 1. open the printed URL in a browser and sign in
-./bin/audiblelogin -mode start -country us -state /tmp/audible-login.json
-
-# 2. paste the final maplanding URL back; write the device straight into the DB
-./bin/audiblelogin -mode finish \
-  -state /tmp/audible-login.json \
-  -response 'https://www.amazon.com/ap/maplanding?openid.oa2.authorization_code=...' \
-  -db ~/.config/audiliberate/audiliberate.db
-```
-
-The headless pipeline:
-
-```bash
-go build -o bin/audiliberate ./cmd/audiliberate
-
-# one-time import from audible-cli; after this the DB is the source of truth
-./bin/audiliberate auth import -auth ~/.audible/audible.json
-
-# full sync, then incremental syncs pull only new purchases
-./bin/audiliberate sync -full
-./bin/audiliberate sync
-
-# list the DB (and cached multipart parts)
-./bin/audiliberate list -parts -limit 5
-
-# one book; multipart parents are downloaded as one whole-book AAXC
-./bin/audiliberate run -asin B00QU3YIQS -library ~/Audiobooks -prefer best
-
-# dry run / whole DB
-./bin/audiliberate run -all -dry-run
-./bin/audiliberate run -all
-
-# link already-downloaded files / find missing ones
-./bin/audiliberate reconcile -library ~/Audiobooks
-
-# verify the result
-./bin/audiliberate verify -file ~/Audiobooks/.../book.m4b
-```
-
-The DB is at `~/.config/audiliberate/audiliberate.db` on Linux (mode 0600).
-Auth is imported once and stored there; `~/.audible` is no longer read by the
-app. Per-book state in the DB means re-runs skip completed books and resume
-failures.
-
-## Development and release
-
-- Development happens in the primary repository. Its CI runs vet/tests/CLI
-  cross-builds on push and pull request, and publishes a CLI release for every
-  `v*` tag.
-- GitHub is a one-way mirror. The manual “publish to github” workflow bumps a
-  version, squash-publishes the tree and pushes the tag; GitHub runners build
-  the Linux, Windows and macOS desktop apps plus the CLI and publish the GitHub
-  release. Nothing on GitHub ever writes back to the primary repository.
-- Both carry the same tags. Their releases differ only in what each build farm
-  can produce: the primary CI ships the headless CLI, GitHub adds the desktop
-  packages.
-- See [docs/PACKAGING.md](docs/PACKAGING.md) for artifact names, signing and
-  notarization.
-
-## Security
-
-The device key, refresh token, activation bytes, and cookies are stored in the
-SQLite DB at the per-user config path (`~/.config/audiliberate/audiliberate.db`
-on Linux), mode 0600. The app never reads `~/.audible` after the one-time
-import. The DB itself is not encrypted at rest; keep it 0600 and use full-disk
-encryption, or ask for the keyring wrapper next. Never commit the DB or the
-migration `.audible/`/`.authcode` files — they are in `.gitignore`.
-
-## Packaging
-
-```bash
-# Six CLI targets (linux/windows/darwin × amd64/arm64) -> dist/cli/
-scripts/packaging/build-cli.sh
-
-# Linux desktop app (GTK3/WebKit2GTK 4.1 by default) -> dist/desktop/
-scripts/packaging/build-desktop.sh
-MAKE_APPIMAGE=1 scripts/packaging/build-desktop.sh   # + AppImage
-TAGS= scripts/packaging/build-desktop.sh             # GTK4/WebKitGTK 6.0
-```
-
-CI builds the CLI matrix, packages Linux (tar.gz/DEB/AppImage), Windows (zip +
-NSIS installer), and macOS (`.app` zip, optional DMG), and publishes the
-complete set to both releases on `v*` tags. Signing and notarization only run
-when the corresponding repository secrets exist, so pull requests never fail
-for lack of certificates.
-
-See [docs/PACKAGING.md](docs/PACKAGING.md) for GTK3 vs GTK4, WebView2 offline
-installs, Gatekeeper/notarization, the CI matrix, required secrets, and the
-clean-VM release checklist.
+Audiliberate is free and open source — now and always — under the [MIT License](LICENSE).

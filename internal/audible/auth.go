@@ -83,9 +83,21 @@ func AuthFromFile(af AuthFile, domain string) (*Auth, error) {
 	if af.DeviceInfo.DeviceSerialNumber == "" && af.RefreshToken == "" {
 		return nil, fmt.Errorf("audible: auth record has no device serial or refresh token")
 	}
-	a := &Auth{File: af, Domain: domain}
-	if af.LocaleCode != "" {
-		a.Domain = domainForLocale(af.LocaleCode)
+	a := &Auth{File: af}
+	if domain != "" {
+		vd, ok := validDomain(domain)
+		if !ok {
+			return nil, fmt.Errorf("audible: untrusted domain %q", domain)
+		}
+		a.Domain = vd
+	} else if af.LocaleCode != "" {
+		vd, ok := domainForLocale(af.LocaleCode)
+		if !ok {
+			return nil, fmt.Errorf("audible: unknown locale_code %q", af.LocaleCode)
+		}
+		a.Domain = vd
+	} else {
+		a.Domain = "com"
 	}
 	a.BaseURL = "https://api.audible." + a.Domain + "/1.0"
 	if af.DevicePrivateKey != "" {
@@ -100,22 +112,39 @@ func AuthFromFile(af AuthFile, domain string) (*Auth, error) {
 
 // SetDomain switches the marketplace domain (com, co.uk, de, ...).
 func (a *Auth) SetDomain(d string) {
-	if d == "" {
+	vd, ok := validDomain(d)
+	if !ok {
 		return
 	}
-	a.Domain = d
-	a.BaseURL = "https://api.audible." + d + "/1.0"
+	a.Domain = vd
+	a.BaseURL = "https://api.audible." + vd + "/1.0"
 }
 
-func domainForLocale(code string) string {
-	switch strings.ToLower(code) {
-	case "uk":
-		return "co.uk"
-	case "us":
-		return "com"
-	default:
-		return strings.ToLower(code)
+func validDomain(d string) (string, bool) {
+	d = strings.ToLower(strings.TrimSpace(d))
+	if d == "" {
+		return "", false
 	}
+	for _, mp := range Marketplaces {
+		if mp.Domain == d {
+			return d, true
+		}
+	}
+	return "", false
+}
+
+func domainForLocale(code string) (string, bool) {
+	code = strings.ToLower(strings.TrimSpace(code))
+	if code == "" {
+		return "com", true
+	}
+	if mp, ok := Marketplaces[code]; ok {
+		return mp.Domain, true
+	}
+	if code == "gb" {
+		return "co.uk", true
+	}
+	return "", false
 }
 
 func parsePrivateKey(s string) (*rsa.PrivateKey, error) {
@@ -167,8 +196,8 @@ func (a *Auth) Refresh(ctx context.Context) error {
 		return fmt.Errorf("audible: token refresh HTTP %d: %s", status, snippet(body))
 	}
 	var out struct {
-		AccessToken string `json:"access_token"`
-		ExpiresIn   int    `json:"expires_in"`
+		AccessToken string  `json:"access_token"`
+		ExpiresIn   flexInt `json:"expires_in"`
 	}
 	if err := json.Unmarshal(body, &out); err != nil {
 		return fmt.Errorf("audible: token refresh: %w", err)
@@ -213,6 +242,13 @@ func (a *Auth) AccessTokenValid() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.File.AccessToken != "" && time.Now().Unix() < int64(a.File.Expires)
+}
+
+// AccessToken returns the current bearer token safely.
+func (a *Auth) AccessToken() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.File.AccessToken
 }
 
 // Sign returns the x-adp-* headers for a request.

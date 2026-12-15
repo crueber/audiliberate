@@ -145,7 +145,7 @@ func (i LibraryItem) DescriptionText() string {
 	return strings.Join(strings.Fields(raw), " ")
 }
 
-const defaultResponseGroups = "product_desc, media, product_attrs, relationships, series, categories, customer_rights, pdf_url"
+const defaultResponseGroups = "product_desc, media, product_attrs, relationships, series, categories, customer_rights, pdf_url, library_status"
 
 // Library fetches one page. It returns the items and the total count from the
 // total-count response header.
@@ -174,60 +174,76 @@ func (c *Client) LibraryPage(ctx context.Context, page, numResults int, response
 		return nil, 0, err
 	}
 	var out struct {
-		Items []LibraryItem `json:"items"`
+		Items        []LibraryItem `json:"items"`
+		TotalResults int           `json:"total_results"`
 	}
 	if err := json.Unmarshal(raw, &out); err != nil {
 		return nil, 0, fmt.Errorf("audible: library JSON: %w", err)
 	}
-	total := 0
+	total := -1
 	if v := hdr.Get("total-count"); v != "" {
-		total, _ = strconv.Atoi(v)
+		if n, err := strconv.Atoi(v); err == nil {
+			total = n
+		}
 	}
-	if total == 0 {
-		total = len(out.Items)
+	if total < 0 && out.TotalResults > 0 {
+		total = out.TotalResults
 	}
 	return out.Items, total, nil
 }
 
+// RecentLibrary fetches the most recently purchased/added items from Audible.
+func (c *Client) RecentLibrary(ctx context.Context, limit int) ([]LibraryItem, error) {
+	numResults := limit
+	if numResults < 50 {
+		numResults = 50
+	}
+	if numResults > 1000 {
+		numResults = 1000
+	}
+	items, _, err := c.LibraryPage(ctx, 1, numResults, "", url.Values{"sort_by": {"-PurchaseDate"}})
+	return items, err
+}
+
 // FullLibrary paginates the whole library.
 func (c *Client) FullLibrary(ctx context.Context, pageSize int) ([]LibraryItem, error) {
-	if pageSize <= 0 || pageSize > 1000 {
-		pageSize = 1000
-	}
-	first, total, err := c.Library(ctx, 1, pageSize, "")
-	if err != nil {
-		return nil, err
-	}
-	all := first
-	pages := (total + pageSize - 1) / pageSize
-	for p := 2; p <= pages; p++ {
-		items, _, err := c.Library(ctx, p, pageSize, "")
-		if err != nil {
-			return nil, err
-		}
-		all = append(all, items...)
-	}
-	return all, nil
+	return c.paginateLibrary(ctx, pageSize, nil)
 }
 
 // Children returns the AudioPart child items of a MultiPartBook.
 func (c *Client) Children(ctx context.Context, parentASIN string, pageSize int) ([]LibraryItem, error) {
+	return c.paginateLibrary(ctx, pageSize, url.Values{"parent_asin": []string{parentASIN}})
+}
+
+func (c *Client) paginateLibrary(ctx context.Context, pageSize int, extra url.Values) ([]LibraryItem, error) {
 	if pageSize <= 0 || pageSize > 1000 {
 		pageSize = 1000
 	}
-	extra := url.Values{"parent_asin": []string{parentASIN}}
-	first, total, err := c.LibraryPage(ctx, 1, pageSize, "", extra)
-	if err != nil {
-		return nil, err
-	}
-	all := first
-	pages := (total + pageSize - 1) / pageSize
-	for p := 2; p <= pages; p++ {
-		items, _, err := c.LibraryPage(ctx, p, pageSize, "", extra)
+	var all []LibraryItem
+	seen := make(map[string]struct{})
+	total := -1
+	for page := 1; ; page++ {
+		items, pageTotal, err := c.LibraryPage(ctx, page, pageSize, "", extra)
 		if err != nil {
 			return nil, err
 		}
-		all = append(all, items...)
+		if pageTotal >= 0 {
+			total = pageTotal
+		}
+		newOnPage := 0
+		for _, it := range items {
+			if it.ASIN != "" {
+				if _, ok := seen[it.ASIN]; ok {
+					continue
+				}
+				seen[it.ASIN] = struct{}{}
+			}
+			all = append(all, it)
+			newOnPage++
+		}
+		if len(items) == 0 || (total >= 0 && len(all) >= total) || (page > 1 && newOnPage == 0) || page >= 100 {
+			break
+		}
 	}
 	return all, nil
 }

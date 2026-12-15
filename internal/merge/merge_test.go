@@ -2,6 +2,7 @@ package merge
 
 import (
 	"bytes"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -337,5 +338,103 @@ func TestM4BMergesTwoParts(t *testing.T) {
 	// No leftover temporary output.
 	if _, err := os.Stat(out + ".tmp"); !os.IsNotExist(err) {
 		t.Errorf("temporary file left behind: %v", err)
+	}
+}
+
+func TestM4B64BitDurationBoxes(t *testing.T) {
+	dir := t.TempDir()
+	p1 := filepath.Join(dir, "long.m4b")
+	// Use a large sampleDelta so total audio duration > math.MaxUint32 (~27h at 44100 Hz)
+	// with only a handful of samples.
+	writeSynthPart(t, p1, synthPart{
+		samples:     10,
+		sampleSize:  16,
+		sampleDelta: 500_000_000, // 10 * 500M = 5B > MaxUint32
+		sampleValue: 0x33,
+	})
+	out := filepath.Join(dir, "out.m4b")
+	if _, err := M4B([]string{p1}, Metadata{ASIN: "B000LONG", Title: "Long Book"}, out); err != nil {
+		t.Fatalf("M4B: %v", err)
+	}
+	f, err := os.Open(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	mp4f, err := mp4.DecodeFile(f)
+	if err != nil {
+		t.Fatalf("DecodeFile: %v", err)
+	}
+	var audio *mp4.TrakBox
+	for _, trak := range mp4f.Moov.Traks {
+		if trak.Mdia != nil && trak.Mdia.Hdlr != nil && trak.Mdia.Hdlr.HandlerType == "soun" {
+			audio = trak
+		}
+	}
+	if audio == nil {
+		t.Fatal("missing audio track")
+	}
+	mdhd := audio.Mdia.Mdhd
+	if mdhd.Version != 1 || mdhd.Duration != 5_000_000_000 {
+		t.Fatalf("mdhd version=%d duration=%d, want version=1 duration=5000000000", mdhd.Version, mdhd.Duration)
+	}
+	if got := boxVersion(math.MaxUint32); got != 0 {
+		t.Fatalf("boxVersion(MaxUint32)=%d, want 0", got)
+	}
+	if got := boxVersion(math.MaxUint32 + 1); got != 1 {
+		t.Fatalf("boxVersion(MaxUint32+1)=%d, want 1", got)
+	}
+}
+
+func TestM4BSynthesizesTextTrackFromAPIChapters(t *testing.T) {
+	dir := t.TempDir()
+	p1 := filepath.Join(dir, "no_chapters.m4a")
+	writeSynthPart(t, p1, synthPart{
+		samples:     80,
+		sampleSize:  16,
+		sampleDelta: 1024,
+		sampleValue: 0x44,
+	})
+	out := filepath.Join(dir, "with_api_chapters.m4b")
+	apiChapters := []Chapter{
+		{Start: 0.0, Title: "Prologue"},
+		{Start: 0.9, Title: "Chapter One: Arrival"},
+	}
+	res, err := M4B([]string{p1}, Metadata{
+		ASIN:     "B000APICH",
+		Title:    "API Chapter Book",
+		Chapters: apiChapters,
+	}, out)
+	if err != nil {
+		t.Fatalf("M4B: %v", err)
+	}
+	if res.Chapters != 2 {
+		t.Fatalf("res.Chapters=%d, want 2", res.Chapters)
+	}
+
+	f, err := os.Open(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	mp4f, err := mp4.DecodeFile(f)
+	if err != nil {
+		t.Fatalf("DecodeFile: %v", err)
+	}
+	var text *mp4.TrakBox
+	for _, trak := range mp4f.Moov.Traks {
+		if trak.Mdia != nil && trak.Mdia.Hdlr != nil && trak.Mdia.Hdlr.HandlerType == "text" {
+			text = trak
+		}
+	}
+	if text == nil {
+		t.Fatal("missing synthesized text chapter track")
+	}
+	data, err := mp4f.ReadSampleData(text, 1, text.Mdia.Minf.Stbl.Stsz.GetNrSamples(), f, nil)
+	if err != nil {
+		t.Fatalf("ReadSampleData(text): %v", err)
+	}
+	if !bytes.Contains(data, []byte("Prologue")) || !bytes.Contains(data, []byte("Chapter One: Arrival")) {
+		t.Fatalf("synthesized text track missing chapter titles: %q", data)
 	}
 }

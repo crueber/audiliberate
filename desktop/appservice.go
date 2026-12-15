@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,7 +14,6 @@ import (
 	"time"
 
 	"audiliberate/internal/audible"
-	"audiliberate/internal/mp4"
 	"audiliberate/internal/pipeline"
 	"audiliberate/internal/store"
 
@@ -28,37 +29,50 @@ type AppState struct {
 	LibraryDir  string   `json:"libraryDir"`
 	WorkDir     string   `json:"workDir"`
 	Prefer      string   `json:"prefer"`
+	Naming      string   `json:"naming"`
+	KeepSource  bool     `json:"keepSource"`
+	RecentLimit int      `json:"recentLimit"`
 	Running     bool     `json:"running"`
-	BookCount   int      `json:"bookCount"`
-	LastSync    string   `json:"lastSync"`
-	Logs        []string `json:"logs"`
+	ActiveStage string   `json:"activeStage"`
+	BookCount    int      `json:"bookCount"`
+	LastSync     string   `json:"lastSync"`
+	FullSynced   bool     `json:"fullSynced"`
+	LastFullSync string   `json:"lastFullSync,omitempty"`
+	Logs         []string `json:"logs"`
 	LastError   string   `json:"lastError"`
-	CloseToTray bool     `json:"closeToTray"`
-	Autostart   bool     `json:"autostart"`
-	// FirstRun asks the UI to show the full-window welcome/sign-in screen.
-	FirstRun bool `json:"firstRun"`
-	// Notice is a short, actionable setup message (an unusable folder, a
-	// database that could not be opened). Empty when everything is fine.
-	Notice string `json:"notice"`
+	FirstRun            bool     `json:"firstRun"`
+	InAppLoginSupported bool     `json:"inAppLoginSupported"`
+	Notice              string   `json:"notice"`
 }
 
-// LibraryRow is one parent or part in the UI.
-type LibraryRow struct {
-	ASIN       string `json:"asin"`
-	ParentASIN string `json:"parentAsin,omitempty"`
-	Title      string `json:"title"`
-	Author     string `json:"author"`
-	Delivery   string `json:"delivery"`
-	RuntimeMin int    `json:"runtimeMin"`
-	AAXC       bool   `json:"aaxc"`
-	AAX        bool   `json:"aax"`
-	Status     string `json:"status"`
-	Path       string `json:"path,omitempty"`
-	Part       int    `json:"part,omitempty"`
+// BookRow is one book in the UI.
+type BookRow struct {
+	ASIN             string  `json:"asin"`
+	Title            string  `json:"title"`
+	Author           string  `json:"author"`
+	Narrator         string  `json:"narrator,omitempty"`
+	Series           string  `json:"series,omitempty"`
+	RuntimeMin       int     `json:"runtimeMin"`
+	PurchaseDate     string  `json:"purchaseDate,omitempty"`
+	DateAdded        string  `json:"dateAdded,omitempty"`
+	CoverURL         string  `json:"coverUrl,omitempty"`
+	Delivery         string  `json:"delivery"`
+	Status           string  `json:"status"`
+	StagedSourcePath string  `json:"stagedSourcePath,omitempty"`
+	StagedM4BPath    string  `json:"stagedM4BPath,omitempty"`
+	OutputPath       string  `json:"outputPath,omitempty"`
+	Error            string  `json:"error,omitempty"`
+	Duration         float64 `json:"duration,omitempty"`
+	Chapters         int     `json:"chapters,omitempty"`
+	Bytes            int64   `json:"bytes,omitempty"`
+	HasCover         bool    `json:"hasCover,omitempty"`
+	HasPDF           bool    `json:"hasPdf,omitempty"`
+	OutputPDFPath    string  `json:"outputPdfPath,omitempty"`
 }
 
-// RunSummary is emitted when a run finishes.
-type RunSummary struct {
+// StageSummary is emitted when a Download, Convert, or Move stage finishes.
+type StageSummary struct {
+	Stage   string `json:"stage"`
 	Done    int    `json:"done"`
 	Skipped int    `json:"skipped"`
 	Failed  int    `json:"failed"`
@@ -67,23 +81,28 @@ type RunSummary struct {
 
 // AppService is bound to the frontend.
 type AppService struct {
-	mu      sync.Mutex
-	cfg     Config
-	db      *store.Store
-	auth    *audible.Auth
-	login   *audible.LoginSession
-	cancel  context.CancelFunc
-	running bool
-	logs    []string
-	lastErr string
-	notices []string
-	sched   *Scheduler
+	mu          sync.Mutex
+	cfg         Config
+	db          *store.Store
+	auth        *audible.Auth
+	login       *audible.LoginSession
+	authActive  bool
+	authCancel  context.CancelFunc
+	openAuthWin func(ctx context.Context, cfg authWindowConfig) (string, error)
+	cancel      context.CancelFunc
+	running     bool
+	syncing     bool
+	activeStage string
+	logs        []string
+	lastErr     string
+	notices     []string
 }
 
 func NewAppService(cfg Config) *AppService {
-	s := &AppService{cfg: cfg}
-	// Create the folders the defaults point at. A failure is a message in the
-	// window, never a reason to refuse to start.
+	s := &AppService{
+		cfg:         cfg,
+		openAuthWin: openAuthWindow,
+	}
 	s.notices = append(s.notices, cfg.Warnings...)
 	s.notices = append(s.notices, cfg.ensureDirs()...)
 
@@ -98,20 +117,8 @@ func NewAppService(cfg Config) *AppService {
 	return s
 }
 
-// firstRunRequired decides whether the welcome/sign-in screen replaces the
-// main UI. It is true only while the database is open and no device is
-// registered: with no database the window shows the error instead, and with
-// auth the normal screens are usable immediately.
 func firstRunRequired(dbOpen, hasAuth bool) bool {
 	return dbOpen && !hasAuth
-}
-
-// SetScheduler attaches the automatic-run scheduler. It must be called before
-// the scheduler starts so config changes and run completions reach it.
-func (s *AppService) SetScheduler(sched *Scheduler) {
-	s.mu.Lock()
-	s.sched = sched
-	s.mu.Unlock()
 }
 
 func (s *AppService) reloadAuth() {
@@ -119,8 +126,6 @@ func (s *AppService) reloadAuth() {
 		s.auth = nil
 		return
 	}
-	// An empty database is the normal first run, not an error: only look for
-	// a device when one has actually been registered.
 	if !s.db.HasAuth() {
 		s.auth = nil
 		return
@@ -140,6 +145,10 @@ func (s *AppService) State() AppState {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.reloadAuth()
+	recentLimit := s.cfg.RecentLimit
+	if recentLimit <= 0 {
+		recentLimit = defaultRecentLimit
+	}
 	st := AppState{
 		DBPath:      s.cfg.DBPath,
 		AuthOK:      s.auth != nil,
@@ -147,17 +156,21 @@ func (s *AppService) State() AppState {
 		LibraryDir:  s.cfg.LibraryDir,
 		WorkDir:     s.cfg.WorkDir,
 		Prefer:      s.cfg.Prefer,
+		Naming:      s.cfg.Naming,
+		KeepSource:  s.cfg.KeepSource,
+		RecentLimit: recentLimit,
 		Running:     s.running,
-		LastSync:    "",
+		ActiveStage: s.activeStage,
 		LastError:   s.lastErr,
-		CloseToTray: s.cfg.CloseToTray,
-		Autostart:   s.autostartEnabledLocked(),
-		FirstRun:    firstRunRequired(s.db != nil, s.auth != nil),
-		Notice:      strings.Join(s.notices, " "),
+		FirstRun:            firstRunRequired(s.db != nil, s.auth != nil),
+		InAppLoginSupported: authWindowSupported(),
+		Notice:              strings.Join(s.notices, " "),
 	}
 	if s.db != nil {
-		st.BookCount = s.db.CountBooks()
+		st.BookCount = s.db.CountLibraryBooks()
 		st.LastSync = s.db.GetMeta("last_library_sync")
+		st.LastFullSync = s.db.GetMeta("last_full_sync")
+		st.FullSynced = st.LastFullSync != ""
 	}
 	if s.auth != nil {
 		st.AuthName = s.auth.File.CustomerInfo.Name
@@ -173,31 +186,31 @@ func (s *AppService) State() AppState {
 	return st
 }
 
-// DefaultAuthPath returns ~/.audible/audible.json for import.
-func (s *AppService) DefaultAuthPath() string {
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".audible", "audible.json")
-}
-
 // ImportAuth imports an audible-cli auth file into the database.
 func (s *AppService) ImportAuth(path, marketplace string) (string, error) {
-	if s.db == nil {
-		return "", fmt.Errorf("database not open")
-	}
+	s.mu.Lock()
+	db := s.db
 	if marketplace == "" {
 		marketplace = s.cfg.Marketplace
 	}
-	if err := s.db.ImportAuthFile(path, marketplace); err != nil {
+	s.mu.Unlock()
+	if db == nil {
+		return "", fmt.Errorf("database not open")
+	}
+	if err := db.ImportAuthFile(path, marketplace); err != nil {
 		return "", err
 	}
+	s.mu.Lock()
 	s.reloadAuth()
-	if s.auth == nil {
+	auth := s.auth
+	s.mu.Unlock()
+	if auth == nil {
 		return "", fmt.Errorf("auth imported but could not be loaded")
 	}
-	return s.auth.File.CustomerInfo.Name, nil
+	return auth.File.CustomerInfo.Name, nil
 }
 
-// ChooseAuthFile opens a file picker and imports the selected auth file.
+// ChooseAuthFile opens a file picker for audible.json.
 func (s *AppService) ChooseAuthFile() (string, error) {
 	path, err := application.Get().Dialog.OpenFile().
 		SetTitle("Select audible.json").
@@ -209,23 +222,28 @@ func (s *AppService) ChooseAuthFile() (string, error) {
 	return path, nil
 }
 
-// ChooseLibraryDir opens a native directory picker.
+// ChooseLibraryDir opens a native directory picker for the destination library folder.
 func (s *AppService) ChooseLibraryDir() (string, error) {
 	path, err := application.Get().Dialog.OpenFile().
 		CanChooseDirectories(true).
 		CanChooseFiles(false).
-		SetTitle("Select audiobook library folder").
+		SetTitle("Select destination audiobooks folder").
 		PromptForSingleSelection()
 	if err != nil || path == "" {
 		return "", err
 	}
 	s.mu.Lock()
+	if err := validateDirs(path, s.cfg.WorkDir); err != nil {
+		s.mu.Unlock()
+		return "", err
+	}
 	s.cfg.LibraryDir = path
+	s.refreshNoticesLocked()
 	s.mu.Unlock()
 	return path, s.saveConfig()
 }
 
-// ChooseWorkDir opens a native directory picker.
+// ChooseWorkDir opens a native directory picker for the staging folder.
 func (s *AppService) ChooseWorkDir() (string, error) {
 	path, err := application.Get().Dialog.OpenFile().
 		CanChooseDirectories(true).
@@ -236,173 +254,214 @@ func (s *AppService) ChooseWorkDir() (string, error) {
 		return "", err
 	}
 	s.mu.Lock()
+	if err := validateDirs(s.cfg.LibraryDir, path); err != nil {
+		s.mu.Unlock()
+		return "", err
+	}
 	s.cfg.WorkDir = path
+	s.cfg.StatePath = filepath.Join(path, "state.json")
+	s.refreshNoticesLocked()
 	s.mu.Unlock()
 	return path, s.saveConfig()
 }
 
-// SaveSettings persists paths and preferences.
-func (s *AppService) SaveSettings(libraryDir, workDir, prefer, marketplace, naming string) error {
-	s.mu.Lock()
-	if libraryDir != "" {
-		s.cfg.LibraryDir = libraryDir
+func (s *AppService) refreshNoticesLocked() {
+	notices := append([]string(nil), s.cfg.Warnings...)
+	notices = append(notices, s.cfg.ensureDirs()...)
+	s.notices = notices
+}
+
+func subpathContained(base, target string) bool {
+	if base == "" || target == "" {
+		return false
 	}
+	baseAbs, err1 := filepath.Abs(filepath.Clean(base))
+	targetAbs, err2 := filepath.Abs(filepath.Clean(target))
+	if err1 != nil || err2 != nil {
+		return false
+	}
+	rel, err := filepath.Rel(baseAbs, targetAbs)
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
+}
+
+func validateDirs(libraryDir, workDir string) error {
 	if workDir != "" {
-		s.cfg.WorkDir = workDir
+		workAbs, err := filepath.Abs(filepath.Clean(workDir))
+		if err != nil {
+			return fmt.Errorf("invalid staging folder: %w", err)
+		}
+		if workAbs == filepath.Dir(workAbs) {
+			return fmt.Errorf("staging folder cannot be the filesystem root")
+		}
+		if home, err := os.UserHomeDir(); err == nil && home != "" && workAbs == filepath.Clean(home) {
+			return fmt.Errorf("staging folder cannot be your home folder")
+		}
+		if libraryDir != "" {
+			libAbs, err := filepath.Abs(filepath.Clean(libraryDir))
+			if err != nil {
+				return fmt.Errorf("invalid destination folder: %w", err)
+			}
+			if workAbs == libAbs || subpathContained(workAbs, libAbs) {
+				return fmt.Errorf("staging folder cannot be the same as or contain the destination folder")
+			}
+		}
 	}
+	return nil
+}
+
+// SaveSettings persists paths and preferences.
+func (s *AppService) SaveSettings(libraryDir, workDir, prefer, marketplace, naming string, keepSource bool) error {
+	s.mu.Lock()
+	nextLib := s.cfg.LibraryDir
+	if libraryDir != "" {
+		nextLib = libraryDir
+	}
+	nextWork := s.cfg.WorkDir
+	if workDir != "" {
+		nextWork = workDir
+	}
+	if err := validateDirs(nextLib, nextWork); err != nil {
+		s.mu.Unlock()
+		return err
+	}
+	s.cfg.LibraryDir = nextLib
+	s.cfg.WorkDir = nextWork
 	if prefer != "" {
 		s.cfg.Prefer = prefer
 	}
 	s.cfg.Marketplace = normalizeMarketplace(marketplace)
-	s.cfg.Naming = naming
+	s.cfg.Naming = strings.TrimSpace(naming)
+	s.cfg.KeepSource = keepSource
 	s.cfg.StatePath = filepath.Join(s.cfg.WorkDir, "state.json")
-	notices := append([]string(nil), s.cfg.Warnings...)
-	notices = append(notices, s.cfg.ensureDirs()...)
-	s.notices = notices
+	s.refreshNoticesLocked()
 	s.mu.Unlock()
 	return s.saveConfig()
 }
 
-// configSnapshot returns a copy of the current configuration.
+// PreviewNaming returns an example destination path for the Settings preview.
+func (s *AppService) PreviewNaming(author, title, series, seriesPart, naming string) string {
+	cfg := s.configSnapshot()
+	if author == "" {
+		author = "Jane Author"
+	}
+	if title == "" {
+		title = "The Great Audiobook"
+	}
+	tmpl := strings.TrimSpace(naming)
+	if tmpl == "" {
+		tmpl = pipeline.DefaultNaming
+	}
+	rel := pipeline.RenderNaming(tmpl, map[string]string{
+		"author":      author,
+		"title":       title,
+		"parentTitle": title,
+		"asin":        "B000EXAMPLE",
+		"series":      series,
+		"seriesPart":  seriesPart,
+	})
+	full := filepath.Join(cfg.LibraryDir, rel)
+	if !subpathContained(cfg.LibraryDir, full) {
+		return ""
+	}
+	return full
+}
+
 func (s *AppService) configSnapshot() Config {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.cfg
 }
 
-// saveConfig writes the current configuration to disk.
 func (s *AppService) saveConfig() error {
 	cfg := s.configSnapshot()
 	return cfg.save()
 }
 
-// IsRunning reports whether a pipeline run is in progress.
+// IsRunning reports whether a stage is currently running.
 func (s *AppService) IsRunning() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.running
 }
 
-// closeToTray reports whether closing the window should hide it instead of
-// quitting. The window hook reads this on every close so the setting applies
-// without a restart.
-func (s *AppService) closeToTray() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.cfg.CloseToTray
-}
-
-// SetCloseToTray persists the close-to-tray preference.
-func (s *AppService) SetCloseToTray(enabled bool) error {
-	s.mu.Lock()
-	s.cfg.CloseToTray = enabled
-	s.mu.Unlock()
-	return s.saveConfig()
-}
-
-// AutostartEnabled reports the live login-item registration, falling back to
-// the remembered preference when the OS lookup is unavailable.
-func (s *AppService) AutostartEnabled() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.autostartEnabledLocked()
-}
-
-func (s *AppService) autostartEnabledLocked() bool {
-	if app := application.Get(); app != nil {
-		if enabled, err := app.Autostart.IsEnabled(); err == nil {
-			return enabled
-		}
-	}
-	return s.cfg.Autostart
-}
-
-// SetAutostart registers or removes the login item. The registration passes
-// --hidden so a login start lands in the tray instead of on screen.
-func (s *AppService) SetAutostart(enabled bool) (bool, error) {
-	app := application.Get()
-	if app == nil {
-		return false, fmt.Errorf("application is not ready")
-	}
-
-	var err error
-	if enabled {
-		err = app.Autostart.EnableWithOptions(application.AutostartOptions{
-			Arguments: []string{"--hidden"},
-		})
-	} else {
-		err = app.Autostart.Disable()
-	}
-	if err != nil {
-		return s.AutostartEnabled(), err
-	}
-
-	actual, statusErr := app.Autostart.IsEnabled()
-	if statusErr != nil {
-		actual = enabled
-	}
-	s.mu.Lock()
-	s.cfg.Autostart = actual
-	s.mu.Unlock()
-	if err := s.saveConfig(); err != nil {
-		return actual, err
-	}
-	return actual, nil
-}
-
-// logf appends a line to the run log and forwards it to the UI.
 func (s *AppService) logf(format string, args ...any) {
 	line := fmt.Sprintf(format, args...)
 	s.mu.Lock()
 	s.logs = append(s.logs, line)
+	if len(s.logs) > 600 {
+		s.logs = append([]string(nil), s.logs[len(s.logs)-600:]...)
+	}
 	s.mu.Unlock()
-	emit("run:log", line)
+	emit("stage:log", line)
 }
 
-// RunScheduled is the automatic path used by the scheduler and the tray's
-// "Run now": an incremental library sync first, then an all-books run. The
-// pipeline skips books that are already in the library, so this stays cheap.
-func (s *AppService) RunScheduled() error {
+func (s *AppService) beginSync() (*store.Store, *audible.Auth, func(), error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.syncing {
+		return nil, nil, nil, fmt.Errorf("a library sync is already in progress")
+	}
 	if s.db == nil || s.auth == nil {
-		return fmt.Errorf("no auth in database")
+		return nil, nil, nil, fmt.Errorf("no auth in database")
 	}
-	if s.IsRunning() {
-		return fmt.Errorf("a run is already in progress")
+	s.syncing = true
+	done := func() {
+		s.mu.Lock()
+		s.syncing = false
+		s.mu.Unlock()
 	}
-	if _, err := s.Sync(false); err != nil {
-		s.logf("scheduler: sync warning: %v", err)
-	}
-	return s.Run(nil, true, false, "")
+	return s.db, s.auth, done, nil
 }
 
-// Sync pulls new library items into the database.
-func (s *AppService) Sync(full bool) (store.SyncResult, error) {
-	if s.db == nil || s.auth == nil {
-		return store.SyncResult{}, fmt.Errorf("no auth in database")
+// SyncRecent fetches the most recently added books from Audible into SQLite.
+func (s *AppService) SyncRecent() (store.SyncResult, error) {
+	db, auth, done, err := s.beginSync()
+	if err != nil {
+		return store.SyncResult{}, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer done()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	res, err := s.db.Sync(ctx, audible.New(s.auth), full)
+	res, err := db.SyncRecent(ctx, audible.New(auth), 50)
 	if err != nil {
 		return res, err
 	}
-	emit("sync:done", map[string]any{"fetched": res.Fetched, "new": res.New, "full": res.Full})
+	s.logf("sync recent: %d fetched, %d new", res.Fetched, res.New)
 	return res, nil
 }
 
-// Reconcile links files in the library dir to DB records.
-func (s *AppService) Reconcile() (store.ReconcileResult, error) {
-	if s.db == nil {
-		return store.ReconcileResult{}, fmt.Errorf("database not open")
+// SyncAll fetches the full Audible library into SQLite.
+func (s *AppService) SyncAll() (store.SyncResult, error) {
+	db, auth, done, err := s.beginSync()
+	if err != nil {
+		return store.SyncResult{}, err
 	}
-	res, err := s.db.Reconcile(s.cfg.LibraryDir)
+	defer done()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	res, err := db.Sync(ctx, audible.New(auth), true)
 	if err != nil {
 		return res, err
 	}
-	emit("reconcile:done", map[string]any{
-		"scanned": res.Scanned, "linked": res.Linked,
-		"unmatched": res.Unmatched, "missing": res.Missing,
-	})
+	s.logf("full sync: %d fetched, %d new", res.Fetched, res.New)
+	return res, nil
+}
+
+// Reconcile links existing .m4b files in LibraryDir to DB records.
+func (s *AppService) Reconcile() (store.ReconcileResult, error) {
+	cfg := s.configSnapshot()
+	if s.db == nil {
+		return store.ReconcileResult{}, fmt.Errorf("database not open")
+	}
+	res, err := s.db.Reconcile(cfg.LibraryDir)
+	if err != nil {
+		return res, err
+	}
+	s.logf("reconcile: %d scanned, %d linked, %d unmatched, %d missing",
+		res.Scanned, res.Linked, res.Unmatched, res.Missing)
 	return res, nil
 }
 
@@ -424,24 +483,20 @@ func (s *AppService) StartLogin(marketplace string) (string, error) {
 	return sess.URL, nil
 }
 
-// maplandingHint is the next step, repeated wherever a pasted sign-in URL is
-// rejected so the message itself tells the user what to do.
 const maplandingHint = " After you sign in, the browser stops on an amazon.com/ap/maplanding address: copy the whole address-bar URL and paste it here."
 
-// normalizeMaplanding validates a pasted sign-in redirect and returns the
-// authorization code. Browsers, chat apps and terminals add whitespace,
-// wrapping, quotes, or extra query parameters, so those are accepted; anything
-// that is not the Amazon maplanding step is rejected with a message that says
-// what to do next.
 func normalizeMaplanding(raw string) (string, error) {
 	text := strings.TrimSpace(raw)
 	text = strings.Trim(text, "\"'<>")
-	// A wrapped paste puts spaces or newlines in the middle of the URL.
 	text = strings.Join(strings.Fields(text), "")
 	if text == "" {
 		return "", fmt.Errorf("Paste the address-bar URL from the Amazon page first.%s", maplandingHint)
 	}
-	if !strings.Contains(strings.ToLower(text), "maplanding") {
+	u, err := url.Parse(text)
+	if err != nil || !strings.EqualFold(u.Scheme, "https") || !audible.IsTrustedAudibleHost(u.Hostname()) {
+		return "", fmt.Errorf("That doesn't look like the Amazon sign-in page.%s", maplandingHint)
+	}
+	if !strings.Contains(strings.ToLower(u.Path), "maplanding") {
 		return "", fmt.Errorf("That doesn't look like the Amazon sign-in page.%s", maplandingHint)
 	}
 	code, err := audible.AuthorizationCode(text)
@@ -449,6 +504,75 @@ func normalizeMaplanding(raw string) (string, error) {
 		return "", fmt.Errorf("That sign-in link has expired or was already used. Choose Start over, sign in again, and paste the new URL.")
 	}
 	return code, nil
+}
+
+// SignInInApp opens an isolated ephemeral in-app Amazon sign-in window,
+// intercepts the OAuth maplanding redirect automatically, and stores the
+// registered Audible credentials in SQLite.
+func (s *AppService) SignInInApp(marketplace string) (string, error) {
+	if marketplace == "" {
+		marketplace = s.configSnapshot().Marketplace
+	}
+	if marketplace == "" {
+		marketplace = defaultMarketplace
+	}
+	sess, err := audible.NewLoginSession(marketplace, false)
+	if err != nil {
+		return "", err
+	}
+	mp := audible.Marketplaces[sess.Marketplace]
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+
+	s.mu.Lock()
+	if s.authActive {
+		s.mu.Unlock()
+		cancel()
+		return "", fmt.Errorf("A sign-in window is already open.")
+	}
+	openFn := s.openAuthWin
+	if openFn == nil {
+		openFn = openAuthWindow
+	}
+	s.authActive = true
+	s.login = sess
+	s.authCancel = cancel
+	s.mu.Unlock()
+
+	defer func() {
+		cancel()
+		s.mu.Lock()
+		s.authActive = false
+		s.authCancel = nil
+		if s.login == sess {
+			s.login = nil
+		}
+		s.mu.Unlock()
+	}()
+
+	callbackURL, err := openFn(ctx, authWindowConfig{
+		URL:               sess.URL,
+		Title:             "Sign in to Audible — Amazon",
+		MarketplaceDomain: mp.Domain,
+	})
+	if err != nil {
+		if errors.Is(err, errAuthWindowCancelled) || errors.Is(err, context.Canceled) {
+			return "", fmt.Errorf("Sign-in cancelled.")
+		}
+		return "", err
+	}
+	return s.completeLoginSession(ctx, sess, callbackURL)
+}
+
+// CancelLogin closes any active in-app sign-in window and clears pending state.
+func (s *AppService) CancelLogin() error {
+	s.mu.Lock()
+	cancel := s.authCancel
+	s.login = nil
+	s.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	return nil
 }
 
 // FinishLogin registers the device and stores it in the database.
@@ -459,12 +583,16 @@ func (s *AppService) FinishLogin(responseURL, marketplace string) (string, error
 	if sess == nil {
 		return "", fmt.Errorf("The sign-in session ended. Choose Sign in again to get a fresh Amazon link.")
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	return s.completeLoginSession(ctx, sess, responseURL)
+}
+
+func (s *AppService) completeLoginSession(ctx context.Context, sess *audible.LoginSession, responseURL string) (string, error) {
 	code, err := normalizeMaplanding(responseURL)
 	if err != nil {
 		return "", err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
 	af, err := audible.Register(ctx, sess, code)
 	if err != nil {
 		return "", fmt.Errorf("Amazon did not accept that sign-in: %v. Choose Start over and sign in again.", err)
@@ -481,134 +609,172 @@ func (s *AppService) FinishLogin(responseURL, marketplace string) (string, error
 	}
 	s.mu.Lock()
 	s.login = nil
-	// The marketplace the device was registered against is now the one to use.
 	s.cfg.Marketplace = sess.Marketplace
+	s.reloadAuth()
 	s.mu.Unlock()
 	_ = s.saveConfig()
-	s.reloadAuth()
 	return af.CustomerInfo.Name, nil
 }
 
 // OpenURL opens a URL in the system browser.
-func (s *AppService) OpenURL(url string) error {
-	return application.Get().Browser.OpenURL(url)
+func (s *AppService) OpenURL(rawURL string) error {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || !strings.EqualFold(u.Scheme, "https") || !audible.IsTrustedAudibleHost(u.Hostname()) {
+		return fmt.Errorf("refusing to open untrusted URL")
+	}
+	app := application.Get()
+	if app == nil {
+		return fmt.Errorf("desktop application not initialized")
+	}
+	return app.Browser.OpenURL(u.String())
 }
 
-// ListLibrary returns DB-backed parent items with local status.
-func (s *AppService) ListLibrary() ([]LibraryRow, error) {
+// ListBooks returns non-podcast books ordered newest-added first, checking
+// staged files on disk so UI status never claims a missing cache file is ready.
+func (s *AppService) ListBooks(limit int, search string) ([]BookRow, error) {
 	if s.db == nil {
 		return nil, fmt.Errorf("database not open")
 	}
-	books, err := s.db.ListBooks()
+	books, err := s.db.ListRecentBooks(limit, search)
 	if err != nil {
 		return nil, err
 	}
-	rows := make([]LibraryRow, 0, len(books))
+	rows := make([]BookRow, 0, len(books))
 	for _, b := range books {
-		if b.ContentType == "Podcast" {
-			continue
-		}
-		item := b.ToItem()
-		_, _, aaxOK := audible.PickAAXCodec(item)
-		rows = append(rows, LibraryRow{
-			ASIN:       b.ASIN,
-			Title:      b.Title,
-			Author:     first(b.Authors),
-			Delivery:   b.DeliveryType,
-			RuntimeMin: b.RuntimeMin,
-			AAXC:       true,
-			AAX:        aaxOK,
-			Status:     b.Status,
-			Path:       b.OutputPath,
-		})
+		rows = append(rows, s.bookRowFromStore(b))
 	}
 	return rows, nil
 }
 
-// ListParts returns DB-backed AudioPart rows, syncing them on first use.
-func (s *AppService) ListParts(parentASIN string) ([]LibraryRow, error) {
-	if s.db == nil {
-		return nil, fmt.Errorf("database not open")
+func (s *AppService) bookRowFromStore(b store.Book) BookRow {
+	status := b.Status
+	if status == "" {
+		status = store.StatusNew
 	}
-	parts, err := s.db.PartItems(parentASIN)
-	if err != nil {
-		return nil, err
-	}
-	if len(parts) == 0 && s.auth != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		defer cancel()
-		parts, err = s.db.SyncParts(ctx, audible.New(s.auth), parentASIN)
-		if err != nil {
-			return nil, err
+	switch status {
+	case store.StatusDownloaded:
+		if b.StagedSourcePath == "" || !fileExists(b.StagedSourcePath) {
+			status = store.StatusNew
+		}
+	case store.StatusConverted:
+		if b.StagedM4BPath == "" || !fileExists(b.StagedM4BPath) {
+			if b.StagedSourcePath != "" && fileExists(b.StagedSourcePath) {
+				status = store.StatusDownloaded
+			} else {
+				status = store.StatusNew
+			}
 		}
 	}
-	dbParts, _ := s.db.ListParts(parentASIN)
-	meta := map[string]store.Part{}
-	for _, p := range dbParts {
-		meta[p.ASIN] = p
+	return BookRow{
+		ASIN:             b.ASIN,
+		Title:            b.Title,
+		Author:           first(b.Authors),
+		Narrator:         first(b.Narrators),
+		Series:           formatSeries(b.SeriesTitle, b.SeriesSequence),
+		RuntimeMin:       b.RuntimeMin,
+		PurchaseDate:     b.PurchaseDate,
+		DateAdded:        b.DateAdded,
+		CoverURL:         b.CoverURL,
+		Delivery:         b.DeliveryType,
+		Status:           status,
+		StagedSourcePath: b.StagedSourcePath,
+		StagedM4BPath:    b.StagedM4BPath,
+		OutputPath:       b.OutputPath,
+		Error:            b.Error,
+		Duration:         b.Duration,
+		Chapters:         b.Chapters,
+		Bytes:            b.OutputBytes,
+		HasCover:         b.HasCover,
+		HasPDF:           b.HasPDF || b.PDFURL != "" || b.StagedPDFPath != "",
+		OutputPDFPath:    b.OutputPDFPath,
 	}
-	rows := make([]LibraryRow, 0, len(parts))
-	for i, c := range parts {
-		_, _, aaxOK := audible.PickAAXCodec(c)
-		row := LibraryRow{
-			ASIN:       c.ASIN,
-			ParentASIN: parentASIN,
-			Title:      c.Title,
-			Delivery:   "AudioPart",
-			RuntimeMin: c.RuntimeLengthMin,
-			AAXC:       true,
-			AAX:        aaxOK,
-			Status:     "new",
-			Part:       i + 1,
-		}
-		if row.Title == "" {
-			row.Title = fmt.Sprintf("Part %02d", i+1)
-		}
-		if p, ok := meta[c.ASIN]; ok {
-			row.Status = p.Status
-			row.Path = p.OutputPath
-		}
-		rows = append(rows, row)
-	}
-	return rows, nil
 }
 
-// Run starts the pipeline in the background.
-func (s *AppService) Run(asins []string, all, dryRun bool, since string) error {
+func formatSeries(title, seq string) string {
+	if title == "" {
+		return ""
+	}
+	if seq == "" {
+		return title
+	}
+	return title + " #" + seq
+}
+
+func fileExists(path string) bool {
+	fi, err := os.Stat(path)
+	return err == nil && (fi.IsDir() || fi.Size() > 0)
+}
+
+// DownloadBooks runs Stage 1 (Download) asynchronously for the selected ASINs.
+func (s *AppService) DownloadBooks(asins []string) error {
+	return s.startStage("download", asins, "")
+}
+
+// ConvertBooks runs Stage 2 (Convert to M4B) asynchronously for the selected ASINs.
+func (s *AppService) ConvertBooks(asins []string) error {
+	return s.startStage("convert", asins, "")
+}
+
+// MoveBooks runs Stage 3 (Move into destDir/<Author>/<Book>/<Book>.m4b) asynchronously.
+func (s *AppService) MoveBooks(asins []string, destDir string) error {
+	destDir = strings.TrimSpace(destDir)
+	return s.startStage("move", asins, destDir)
+}
+
+func (s *AppService) startStage(stage string, asins []string, destDir string) error {
+	if len(asins) == 0 {
+		return fmt.Errorf("select at least one book first")
+	}
 	s.mu.Lock()
 	if s.running {
 		s.mu.Unlock()
-		return fmt.Errorf("a run is already in progress")
+		return fmt.Errorf("another %s task is already running", s.activeStage)
 	}
-	if s.db == nil || s.auth == nil {
+	if s.db == nil {
 		s.mu.Unlock()
-		return fmt.Errorf("no auth in database")
+		return fmt.Errorf("database not open")
+	}
+	if stage == "download" && s.auth == nil {
+		s.mu.Unlock()
+		return fmt.Errorf("sign in to Audible before downloading")
+	}
+	var saveMovedDest bool
+	if stage == "move" {
+		effectiveLib := s.cfg.LibraryDir
+		if destDir != "" {
+			effectiveLib = destDir
+		}
+		if err := validateDirs(effectiveLib, s.cfg.WorkDir); err != nil {
+			s.mu.Unlock()
+			return err
+		}
+		if destDir != "" && s.cfg.LibraryDir != destDir {
+			s.cfg.LibraryDir = destDir
+			s.refreshNoticesLocked()
+			saveMovedDest = true
+		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s.cancel = cancel
 	s.running = true
-	s.logs = nil
+	s.activeStage = stage
 	s.lastErr = ""
 	cfg := s.cfg
 	db := s.db
 	auth := s.auth
 	s.mu.Unlock()
 
-	go func() {
-		defer func() {
-			s.mu.Lock()
-			s.running = false
-			s.cancel = nil
-			s.mu.Unlock()
-		}()
-		client := audible.New(auth)
-		full := db.GetMeta("last_library_sync") == ""
-		if res, err := db.Sync(ctx, client, full); err != nil {
-			emit("run:log", "sync warning: "+err.Error())
-		} else {
-			emit("run:log", fmt.Sprintf("library sync: %d fetched, %d new", res.Fetched, res.New))
-		}
+	if saveMovedDest {
+		_ = s.saveConfig()
+	}
 
+	if destDir != "" {
+		cfg.LibraryDir = destDir
+	}
+
+	emit("stage:start", map[string]any{"stage": stage, "total": len(asins)})
+
+	go func() {
 		p, err := pipeline.New(pipeline.Config{
 			LibraryDir:  cfg.LibraryDir,
 			WorkDir:     cfg.WorkDir,
@@ -616,29 +782,68 @@ func (s *AppService) Run(asins []string, all, dryRun bool, since string) error {
 			Marketplace: cfg.Marketplace,
 			Prefer:      cfg.Prefer,
 			Naming:      cfg.Naming,
+			KeepSource:  cfg.KeepSource,
+			LocalOnly:   stage != "download",
 			Store:       db,
 			Auth:        auth,
 		})
 		if err != nil {
-			s.finishRun(RunSummary{Error: err.Error()})
+			s.logf("ERROR (%s): %v", stage, err)
+			s.finishStage(StageSummary{Stage: stage, Error: err.Error()})
 			return
 		}
 		p.Logf = func(format string, args ...any) { s.logf(format, args...) }
-		results, err := p.Run(ctx, pipeline.RunOptions{
-			ASINs:  asins,
-			All:    all,
-			Since:  since,
-			DryRun: dryRun,
-			Progress: func(current, total int, title string) {
-				emit("run:progress", map[string]any{
-					"current": current, "total": total, "title": title,
+
+		total := len(asins)
+		currentIdx := 0
+		opts := pipeline.StageOptions{
+			OnBookStart: func(i, n int, asin, title string) {
+				currentIdx = i
+				emit("stage:progress", map[string]any{
+					"stage":      stage,
+					"current":    i,
+					"total":      n,
+					"asin":       asin,
+					"title":      title,
+					"bytesDone":  0,
+					"bytesTotal": 0,
 				})
 			},
-		})
-		sum := RunSummary{}
+			OnByteProgress: func(asin, title string, written, bytesTotal int64) {
+				emit("stage:progress", map[string]any{
+					"stage":      stage,
+					"current":    currentIdx,
+					"total":      total,
+					"asin":       asin,
+					"title":      title,
+					"bytesDone":  written,
+					"bytesTotal": bytesTotal,
+				})
+			},
+			OnBookDone: func(i, n int, res pipeline.BookResult) {
+				if b, gerr := db.GetBook(res.ASIN); gerr == nil {
+					emit("stage:book", s.bookRowFromStore(b))
+				}
+			},
+			OnLog: func(msg string) {
+				s.logf("%s", msg)
+			},
+		}
+
+		var results []pipeline.BookResult
+		switch stage {
+		case "download":
+			results, err = p.Download(ctx, asins, opts)
+		case "convert":
+			results, err = p.Convert(ctx, asins, opts)
+		case "move":
+			results, err = p.Move(ctx, asins, cfg.LibraryDir, opts)
+		}
+
+		sum := StageSummary{Stage: stage}
 		if err != nil {
 			sum.Error = err.Error()
-			emit("run:log", "ERROR: "+err.Error())
+			s.logf("ERROR (%s): %v", stage, err)
 		}
 		for _, r := range results {
 			switch r.Status {
@@ -650,99 +855,109 @@ func (s *AppService) Run(asins []string, all, dryRun bool, since string) error {
 				sum.Failed++
 			}
 		}
-		s.finishRun(sum)
+		s.finishStage(sum)
 	}()
 	return nil
 }
 
-func (s *AppService) finishRun(sum RunSummary) {
-	emit("run:done", sum)
-	if s.sched != nil {
-		// Refresh the next-run label now that the run released the guard.
-		s.sched.Reload()
+func (s *AppService) finishStage(sum StageSummary) {
+	s.mu.Lock()
+	s.running = false
+	s.activeStage = ""
+	s.cancel = nil
+	if sum.Error != "" {
+		s.lastErr = sum.Error
 	}
+	s.mu.Unlock()
+	emit("stage:done", sum)
 }
 
-// Stop cancels the current run.
+// Stop cancels the current stage run.
 func (s *AppService) Stop() error {
 	s.mu.Lock()
 	cancel := s.cancel
+	authCancel := s.authCancel
 	s.mu.Unlock()
-	if cancel == nil {
-		return nil
+	if authCancel != nil {
+		authCancel()
 	}
-	cancel()
+	if cancel != nil {
+		cancel()
+	}
 	return nil
 }
 
-// Reveal opens the containing folder.
+func (s *AppService) isAllowedRevealPath(absPath string) bool {
+	s.mu.Lock()
+	libDir := s.cfg.LibraryDir
+	workDir := s.cfg.WorkDir
+	db := s.db
+	s.mu.Unlock()
+
+	if subpathContained(libDir, absPath) || subpathContained(workDir, absPath) {
+		return true
+	}
+	if db != nil && db.HasOutputPath(absPath) {
+		return true
+	}
+	return false
+}
+
+func isMacBundleDir(path string) bool {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".app", ".pkg", ".bundle", ".framework", ".workflow", ".prefpane", ".command":
+		return true
+	default:
+		return false
+	}
+}
+
+func startAndReap(cmd *exec.Cmd) error {
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go func() { _ = cmd.Wait() }()
+	return nil
+}
+
+// Reveal opens the containing folder or highlights the M4B in Finder/Explorer.
 func (s *AppService) Reveal(path string) error {
+	path = strings.TrimSpace(path)
 	if path == "" {
 		return nil
 	}
-	if fi, err := os.Stat(path); err == nil && fi.IsDir() {
-		return openPath(path)
+	if strings.HasPrefix(path, "-") || strings.HasPrefix(path, `\\`) || strings.HasPrefix(path, "//") || strings.ContainsRune(path, 0) {
+		return fmt.Errorf("invalid reveal path")
+	}
+	abs, err := filepath.Abs(filepath.Clean(path))
+	if err != nil {
+		return err
+	}
+	if !s.isAllowedRevealPath(abs) {
+		return fmt.Errorf("refusing to open path outside library")
+	}
+	fi, err := os.Lstat(abs)
+	if err != nil {
+		return err
 	}
 	switch runtime.GOOS {
 	case "darwin":
-		return exec.Command("open", "-R", path).Start()
-	case "windows":
-		return exec.Command("explorer", "/select,", path).Start()
-	default:
-		return openPath(filepath.Dir(path))
-	}
-}
-
-func openPath(path string) error {
-	switch runtime.GOOS {
-	case "darwin":
-		return exec.Command("open", path).Start()
-	case "windows":
-		return exec.Command("explorer", path).Start()
-	default:
-		return exec.Command("xdg-open", path).Start()
-	}
-}
-
-// Verify returns structural information about an M4B.
-func (s *AppService) Verify(path string) (map[string]any, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	boxes, err := mp4.Parse(data)
-	if err != nil {
-		return nil, err
-	}
-	ftyp := mp4.Top(boxes, "ftyp")
-	moov := mp4.Top(boxes, "moov")
-	if ftyp == nil || moov == nil {
-		return nil, fmt.Errorf("not an MP4")
-	}
-	audio := mp4.Track(moov, data, "soun")
-	if audio == nil {
-		return nil, fmt.Errorf("no audio track")
-	}
-	samples, err := mp4.Samples(data, audio.Find("stbl"))
-	if err != nil {
-		return nil, err
-	}
-	dur, _ := mp4.Duration(data, moov.Find("mvhd"))
-	chapters := 0
-	if text := mp4.Track(moov, data, "text"); text != nil {
-		if ch, err := mp4.Samples(data, text.Find("stbl")); err == nil {
-			chapters = len(ch)
+		if fi.IsDir() && !isMacBundleDir(abs) {
+			return startAndReap(exec.Command("open", abs))
 		}
+		return startAndReap(exec.Command("open", "-R", abs))
+	case "windows":
+		if fi.IsDir() {
+			return startAndReap(exec.Command("explorer", abs))
+		}
+		return startAndReap(exec.Command("explorer", "/select,"+abs))
+	default:
+		target := abs
+		if !fi.IsDir() {
+			target = filepath.Dir(abs)
+		}
+		return startAndReap(exec.Command("xdg-open", target))
 	}
-	return map[string]any{
-		"file":     path,
-		"brand":    string(data[ftyp.Offset+8 : ftyp.Offset+12]),
-		"duration": dur,
-		"samples":  len(samples),
-		"chapters": chapters,
-		"cover":    moov.Find("covr") != nil,
-		"bytes":    len(data),
-	}, nil
 }
 
 func emit(name string, data ...any) {

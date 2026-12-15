@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"audiliberate/internal/audible"
@@ -37,8 +38,8 @@ func (s *Store) SaveAuth(af *audible.AuthFile, marketplace string) error {
 			id, marketplace, locale_code, adp_token, device_private_key,
 			access_token, refresh_token, expires, website_cookies, store_cookie,
 			device_name, device_serial, device_type, customer_id, customer_name,
-			activation_bytes, updated_at
-		) VALUES(1,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+			activation_bytes, with_username, updated_at
+		) VALUES(1,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(id) DO UPDATE SET
 			marketplace=excluded.marketplace,
 			locale_code=excluded.locale_code,
@@ -55,12 +56,14 @@ func (s *Store) SaveAuth(af *audible.AuthFile, marketplace string) error {
 			customer_id=excluded.customer_id,
 			customer_name=excluded.customer_name,
 			activation_bytes=excluded.activation_bytes,
+			with_username=excluded.with_username,
 			updated_at=excluded.updated_at`,
 		marketplace, af.LocaleCode, af.ADPToken, af.DevicePrivateKey,
 		af.AccessToken, af.RefreshToken, af.Expires, string(cookies),
 		af.StoreAuthenticationCookie.Cookie,
 		af.DeviceInfo.DeviceName, af.DeviceInfo.DeviceSerialNumber, af.DeviceInfo.DeviceType,
 		af.CustomerInfo.UserID, af.CustomerInfo.Name, af.ActivationBytes,
+		boolInt(af.WithUsername),
 		time.Now().UTC().Format(time.RFC3339),
 	)
 	return err
@@ -82,17 +85,18 @@ func (s *Store) LoadAuth() (audible.AuthFile, string, error) {
 		deviceName  sql.NullString
 		serial      sql.NullString
 		deviceType  sql.NullString
-		customerID  sql.NullString
-		customer    sql.NullString
-		activation  sql.NullString
+		customerID   sql.NullString
+		customer     sql.NullString
+		activation   sql.NullString
+		withUsername sql.NullInt64
 	)
 	err := s.db.QueryRow(`SELECT marketplace, locale_code, adp_token, device_private_key,
 		access_token, refresh_token, expires, website_cookies, store_cookie,
 		device_name, device_serial, device_type, customer_id, customer_name,
-		activation_bytes FROM auth WHERE id = 1`).Scan(
+		activation_bytes, with_username FROM auth WHERE id = 1`).Scan(
 		&marketplace, &locale, &adp, &key, &access, &refresh, &expires,
 		&cookies, &storeCookie, &deviceName, &serial, &deviceType,
-		&customerID, &customer, &activation,
+		&customerID, &customer, &activation, &withUsername,
 	)
 	if err != nil {
 		return af, "", err
@@ -109,6 +113,7 @@ func (s *Store) LoadAuth() (audible.AuthFile, string, error) {
 	af.CustomerInfo.UserID = customerID.String
 	af.CustomerInfo.Name = customer.String
 	af.ActivationBytes = activation.String
+	af.WithUsername = withUsername.Int64 != 0
 	af.StoreAuthenticationCookie.Cookie = storeCookie.String
 	if cookies.String != "" {
 		_ = json.Unmarshal([]byte(cookies.String), &af.WebsiteCookies)
@@ -130,7 +135,11 @@ func (s *Store) Auth() (*audible.Auth, error) {
 	if err != nil {
 		return nil, err
 	}
-	a, err := audible.AuthFromFile(af, marketplace)
+	domain := ""
+	if mp, ok := audible.Marketplaces[strings.ToLower(marketplace)]; ok {
+		domain = mp.Domain
+	}
+	a, err := audible.AuthFromFile(af, domain)
 	if err != nil {
 		return nil, err
 	}

@@ -9,41 +9,60 @@ import (
 	"audiliberate/internal/audible"
 )
 
+// Book processing status values stored in books.status.
+const (
+	StatusNew        = "new"
+	StatusDownloaded = "downloaded"
+	StatusConverted  = "converted"
+	StatusDone       = "done"
+	StatusFailed     = "failed"
+	StatusMissing    = "missing"
+)
+
 // Book is one library title or merged multipart parent.
 type Book struct {
-	ASIN           string
-	ParentASIN     string
-	Title          string
-	Subtitle       string
-	Authors        []string
-	Narrators      []string
-	SeriesTitle    string
-	SeriesSequence string
-	Publisher      string
-	Description    string
-	Copyright      string
-	Genre          string
-	ReleaseDate    string
-	PurchaseDate   string
-	DateAdded      string
-	RuntimeMin     int
-	DeliveryType   string
-	ContentType    string
-	IsAYCE         bool
-	Codecs         []audible.Codec
-	CoverURL       string
-	PDFURL         string
-	Status         string
-	OutputPath     string
-	OutputBytes    int64
-	Duration       float64
-	Chapters       int
-	HasCover       bool
-	Mode           string
-	Error          string
-	FirstSeenAt    time.Time
-	LastSeenAt     time.Time
-	UpdatedAt      time.Time
+	ASIN              string
+	ParentASIN        string
+	Title             string
+	Subtitle          string
+	Authors           []string
+	Narrators         []string
+	SeriesTitle       string
+	SeriesSequence    string
+	Publisher         string
+	Description       string
+	Copyright         string
+	Genre             string
+	ReleaseDate       string
+	PurchaseDate      string
+	DateAdded         string
+	RuntimeMin        int
+	DeliveryType      string
+	ContentType       string
+	IsAYCE            bool
+	Codecs            []audible.Codec
+	CoverURL          string
+	PDFURL            string
+	Status             string
+	StagedSourcePath   string
+	StagedVoucherPath  string
+	StagedCoverPath    string
+	StagedChaptersPath string
+	StagedPDFPath      string
+	StagedM4BPath      string
+	StagedMode         string
+	OutputPath         string
+	OutputPDFPath      string
+	OutputBytes        int64
+	Duration           float64
+	Chapters           int
+	HasCover           bool
+	HasPDF             bool
+	Mode               string
+	Error             string
+	FirstSeenAt       time.Time
+	LastSeenAt        time.Time
+	UpdatedAt         time.Time
 }
 
 // Part is one AudioPart of a MultiPartBook.
@@ -100,19 +119,21 @@ func FromItem(it audible.LibraryItem) Book {
 // ToItem converts a stored book back into the API shape for the pipeline.
 func (b Book) ToItem() audible.LibraryItem {
 	it := audible.LibraryItem{
-		ASIN:                b.ASIN,
-		Title:               b.Title,
-		Subtitle:            b.Subtitle,
-		PurchaseDate:        b.PurchaseDate,
-		ContentDeliveryType: b.DeliveryType,
-		ContentType:         b.ContentType,
-		RuntimeLengthMin:    b.RuntimeMin,
-		IsAYCE:              b.IsAYCE,
-		AvailableCodecs:     b.Codecs,
-		PDFURL:              b.PDFURL,
-		Copyright:           b.Copyright,
-		ReleaseDate:         b.ReleaseDate,
-		ImageURL:            b.CoverURL,
+		ASIN:                 b.ASIN,
+		Title:                b.Title,
+		Subtitle:             b.Subtitle,
+		PurchaseDate:         b.PurchaseDate,
+		ContentDeliveryType:  b.DeliveryType,
+		ContentType:          b.ContentType,
+		RuntimeLengthMin:     b.RuntimeMin,
+		IsAYCE:               b.IsAYCE,
+		AvailableCodecs:      b.Codecs,
+		PDFURL:               b.PDFURL,
+		PublisherName:        b.Publisher,
+		MerchandisingSummary: b.Description,
+		Copyright:            b.Copyright,
+		ReleaseDate:          b.ReleaseDate,
+		ImageURL:             b.CoverURL,
 	}
 	for _, a := range b.Authors {
 		it.Authors = append(it.Authors, audible.Name{Name: a})
@@ -256,18 +277,66 @@ func (s *Store) CountBooks() int {
 	return n
 }
 
+// CountLibraryBooks returns the number of stored non-podcast books.
+func (s *Store) CountLibraryBooks() int {
+	var n int
+	_ = s.db.QueryRow(`SELECT COUNT(*) FROM books WHERE COALESCE(content_type,'') != 'Podcast' AND COALESCE(delivery_type,'') != 'PodcastParent'`).Scan(&n)
+	return n
+}
+
+const bookSelectCols = `asin, parent_asin, title, subtitle, authors_json,
+	narrators_json, series_title, series_sequence, publisher, description, copyright,
+	genre, release_date, purchase_date, date_added, runtime_min, delivery_type,
+	content_type, is_ayce, codecs_json, cover_url, pdf_url, status,
+	staged_source_path, staged_voucher_path, staged_cover_path, staged_chapters_path, staged_pdf_path,
+	staged_m4b_path, staged_mode,
+	output_path, output_pdf_path, output_bytes, duration, chapters, has_cover, has_pdf, mode, error, first_seen_at,
+	last_seen_at, updated_at`
+
 // ListBooks returns all parent/single books, newest purchase first.
 func (s *Store) ListBooks() ([]Book, error) {
-	rows, err := s.db.Query(`SELECT asin, parent_asin, title, subtitle, authors_json,
-		narrators_json, series_title, series_sequence, publisher, description, copyright,
-		genre, release_date, purchase_date, date_added, runtime_min, delivery_type,
-		content_type, is_ayce, codecs_json, cover_url, pdf_url, status, output_path,
-		output_bytes, duration, chapters, has_cover, mode, error, first_seen_at,
-		last_seen_at, updated_at FROM books ORDER BY purchase_date DESC, title`)
+	rows, err := s.db.Query(`SELECT ` + bookSelectCols + ` FROM books ORDER BY purchase_date DESC, title`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
+	return scanBooks(rows)
+}
+
+// ListRecentBooks returns non-podcast books ordered most recently added first.
+// When limit > 0, at most limit rows are returned; when search is non-empty,
+// matches title, authors, series, or ASIN case-insensitively.
+func (s *Store) ListRecentBooks(limit int, search string) ([]Book, error) {
+	query := `SELECT ` + bookSelectCols + ` FROM books
+		WHERE COALESCE(content_type,'') != 'Podcast' AND COALESCE(delivery_type,'') != 'PodcastParent'`
+	var args []any
+	if q := strings.ToLower(strings.TrimSpace(search)); q != "" {
+		like := "%" + escapeLike(q) + "%"
+		query += ` AND (LOWER(COALESCE(title,'')) LIKE ? ESCAPE '\'
+			OR LOWER(COALESCE(authors_json,'')) LIKE ? ESCAPE '\'
+			OR LOWER(COALESCE(series_title,'')) LIKE ? ESCAPE '\'
+			OR LOWER(asin) LIKE ? ESCAPE '\')`
+		args = append(args, like, like, like, like)
+	}
+	query += ` ORDER BY MAX(COALESCE(date_added,''), COALESCE(purchase_date,'')) DESC, COALESCE(purchase_date,'') DESC, title ASC`
+	if limit > 0 {
+		query += ` LIMIT ?`
+		args = append(args, limit)
+	}
+	rows, err := s.db.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanBooks(rows)
+}
+
+func escapeLike(s string) string {
+	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	return r.Replace(s)
+}
+
+func scanBooks(rows *sql.Rows) ([]Book, error) {
 	var out []Book
 	for rows.Next() {
 		b, err := scanBook(rows)
@@ -281,12 +350,7 @@ func (s *Store) ListBooks() ([]Book, error) {
 
 // GetBook returns one book or sql.ErrNoRows.
 func (s *Store) GetBook(asin string) (Book, error) {
-	row := s.db.QueryRow(`SELECT asin, parent_asin, title, subtitle, authors_json,
-		narrators_json, series_title, series_sequence, publisher, description, copyright,
-		genre, release_date, purchase_date, date_added, runtime_min, delivery_type,
-		content_type, is_ayce, codecs_json, cover_url, pdf_url, status, output_path,
-		output_bytes, duration, chapters, has_cover, mode, error, first_seen_at,
-		last_seen_at, updated_at FROM books WHERE asin = ?`, asin)
+	row := s.db.QueryRow(`SELECT `+bookSelectCols+` FROM books WHERE asin = ?`, asin)
 	return scanBook(row)
 }
 
@@ -296,25 +360,30 @@ type scanner interface {
 
 func scanBook(sc scanner) (Book, error) {
 	var (
-		b                             Book
-		authors, narrators, codecs    sql.NullString
-		seriesTitle, seriesSeq        sql.NullString
-		publisher, description, copyr sql.NullString
-		genre, releaseDate, purchase  sql.NullString
-		dateAdded, delivery, ctype    sql.NullString
-		coverURL, pdfURL, outputPath  sql.NullString
-		mode, errText                 sql.NullString
-		outputBytes, chapters         sql.NullInt64
-		duration                      sql.NullFloat64
-		isAYCE, hasCover              sql.NullInt64
-		firstSeen, lastSeen, updated  string
+		b                                  Book
+		authors, narrators, codecs         sql.NullString
+		seriesTitle, seriesSeq             sql.NullString
+		publisher, description, copyr      sql.NullString
+		genre, releaseDate, purchase       sql.NullString
+		dateAdded, delivery, ctype         sql.NullString
+		coverURL, pdfURL                             sql.NullString
+		stagedSrc, stagedVoucher                     sql.NullString
+		stagedCover, stagedChapters, stagedPDF       sql.NullString
+		stagedM4B, stagedMode                        sql.NullString
+		outputPath, outputPDF, mode, errText         sql.NullString
+		outputBytes, chapters                        sql.NullInt64
+		duration                                     sql.NullFloat64
+		isAYCE, hasCover, hasPDF                     sql.NullInt64
+		firstSeen, lastSeen, updated                 string
 	)
 	err := sc.Scan(
 		&b.ASIN, &b.ParentASIN, &b.Title, &b.Subtitle, &authors, &narrators,
 		&seriesTitle, &seriesSeq, &publisher, &description, &copyr, &genre,
 		&releaseDate, &purchase, &dateAdded, &b.RuntimeMin, &delivery, &ctype,
-		&isAYCE, &codecs, &coverURL, &pdfURL, &b.Status, &outputPath,
-		&outputBytes, &duration, &chapters, &hasCover, &mode, &errText,
+		&isAYCE, &codecs, &coverURL, &pdfURL, &b.Status,
+		&stagedSrc, &stagedVoucher, &stagedCover, &stagedChapters, &stagedPDF,
+		&stagedM4B, &stagedMode,
+		&outputPath, &outputPDF, &outputBytes, &duration, &chapters, &hasCover, &hasPDF, &mode, &errText,
 		&firstSeen, &lastSeen, &updated,
 	)
 	if err != nil {
@@ -337,11 +406,20 @@ func scanBook(sc scanner) (Book, error) {
 	b.IsAYCE = isAYCE.Int64 != 0
 	b.CoverURL = coverURL.String
 	b.PDFURL = pdfURL.String
+	b.StagedSourcePath = stagedSrc.String
+	b.StagedVoucherPath = stagedVoucher.String
+	b.StagedCoverPath = stagedCover.String
+	b.StagedChaptersPath = stagedChapters.String
+	b.StagedPDFPath = stagedPDF.String
+	b.StagedM4BPath = stagedM4B.String
+	b.StagedMode = stagedMode.String
 	b.OutputPath = outputPath.String
+	b.OutputPDFPath = outputPDF.String
 	b.OutputBytes = outputBytes.Int64
 	b.Duration = duration.Float64
 	b.Chapters = int(chapters.Int64)
 	b.HasCover = hasCover.Int64 != 0
+	b.HasPDF = hasPDF.Int64 != 0
 	b.Mode = mode.String
 	b.Error = errText.String
 	b.FirstSeenAt = parseTime(firstSeen)
@@ -377,6 +455,58 @@ func (s *Store) ListParts(parentASIN string) ([]Part, error) {
 		out = append(out, p)
 	}
 	return out, rows.Err()
+}
+
+// UpdateBookDownloaded records a completed download stage in staging.
+func (s *Store) UpdateBookDownloaded(asin, sourcePath, voucherPath, coverPath, mode string) error {
+	_, err := s.db.Exec(`UPDATE books SET status=?, staged_source_path=?, staged_voucher_path=?,
+		staged_cover_path=?, staged_mode=?, error=NULL, updated_at=? WHERE asin=?`,
+		StatusDownloaded, sourcePath, voucherPath, coverPath, mode, now(), asin)
+	return err
+}
+
+// UpdateBookStagedExtras records optional staged chapters JSON and companion PDF paths.
+func (s *Store) UpdateBookStagedExtras(asin, chaptersPath, pdfPath string) error {
+	if pdfPath != "" {
+		_, err := s.db.Exec(`UPDATE books SET staged_chapters_path=?, staged_pdf_path=?, has_pdf=1, updated_at=? WHERE asin=?`,
+			chaptersPath, pdfPath, now(), asin)
+		return err
+	}
+	_, err := s.db.Exec(`UPDATE books SET staged_chapters_path=?, staged_pdf_path=?, updated_at=? WHERE asin=?`,
+		chaptersPath, pdfPath, now(), asin)
+	return err
+}
+
+// UpdateBookPDFOutput records the moved companion PDF path in the destination library.
+func (s *Store) UpdateBookPDFOutput(asin, pdfPath string) error {
+	_, err := s.db.Exec(`UPDATE books SET output_pdf_path=?, has_pdf=1, updated_at=? WHERE asin=?`,
+		pdfPath, now(), asin)
+	return err
+}
+
+// UpdateBookConverted records a completed conversion to staged M4B.
+func (s *Store) UpdateBookConverted(asin, m4bPath string, bytes int64, duration float64, chapters int, hasCover bool, mode string) error {
+	_, err := s.db.Exec(`UPDATE books SET status=?, staged_m4b_path=?, output_bytes=?,
+		duration=?, chapters=?, has_cover=?, mode=?, error=NULL, updated_at=? WHERE asin=?`,
+		StatusConverted, m4bPath, bytes, duration, chapters, boolInt(hasCover), mode, now(), asin)
+	return err
+}
+
+// UpdateBookMoved records a completed move into the library directory.
+func (s *Store) UpdateBookMoved(asin, outputPath string, bytes int64, duration float64, chapters int, hasCover bool, mode string, clearedStaging bool) error {
+	if clearedStaging {
+		_, err := s.db.Exec(`UPDATE books SET status=?, output_path=?, mode=?, output_bytes=?,
+			duration=?, chapters=?, has_cover=?,
+			staged_source_path=NULL, staged_voucher_path=NULL, staged_cover_path=NULL,
+			staged_chapters_path=NULL, staged_pdf_path=NULL, staged_m4b_path=NULL, staged_mode=NULL,
+			error=NULL, updated_at=? WHERE asin=?`,
+			StatusDone, outputPath, mode, bytes, duration, chapters, boolInt(hasCover), now(), asin)
+		return err
+	}
+	_, err := s.db.Exec(`UPDATE books SET status=?, output_path=?, mode=?, output_bytes=?,
+		duration=?, chapters=?, has_cover=?, error=NULL, updated_at=? WHERE asin=?`,
+		StatusDone, outputPath, mode, bytes, duration, chapters, boolInt(hasCover), now(), asin)
+	return err
 }
 
 // UpdateBookDone records a successful merge/output.
@@ -416,6 +546,13 @@ func (s *Store) MarkBookMissing(asin string) error {
 // SetBookPath links a reconciled file to a book.
 func (s *Store) SetBookPath(asin, path string, bytes int64, duration float64, chapters int, hasCover bool) error {
 	return s.UpdateBookDone(asin, path, "reconciled", bytes, duration, chapters, hasCover)
+}
+
+// HasOutputPath reports whether any stored book currently points to path as its moved output or companion PDF.
+func (s *Store) HasOutputPath(path string) bool {
+	var n int
+	err := s.db.QueryRow("SELECT COUNT(*) FROM books WHERE output_path = ? OR output_pdf_path = ?", path, path).Scan(&n)
+	return err == nil && n > 0
 }
 
 // AddUnmatchedFile records a file that couldn't be linked.

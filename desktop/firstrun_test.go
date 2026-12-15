@@ -9,6 +9,28 @@ import (
 	"audiliberate/internal/audible"
 )
 
+func newTestService(t *testing.T) *AppService {
+	t.Helper()
+
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	t.Setenv("XDG_CACHE_HOME", dir)
+
+	cfg := defaultConfig()
+	cfg.DBPath = filepath.Join(dir, "audiliberate.db")
+	cfg.LibraryDir = filepath.Join(dir, "Audiobooks")
+	cfg.WorkDir = filepath.Join(dir, "work")
+	cfg.StatePath = filepath.Join(cfg.WorkDir, "state.json")
+
+	svc := NewAppService(cfg)
+	if svc.db == nil {
+		t.Fatalf("database not open: %s", svc.lastErr)
+	}
+	t.Cleanup(func() { _ = svc.db.Close() })
+	return svc
+}
+
 func TestFirstRunRequired(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -61,12 +83,11 @@ func TestResolveDefaultsOnEveryOS(t *testing.T) {
 		if !strings.HasPrefix(cfg.WorkDir, tc.paths.CacheDir) {
 			t.Errorf("%s: staging = %q, want it under the user cache dir %q", tc.name, cfg.WorkDir, tc.paths.CacheDir)
 		}
-		want := defaultSchedule()
-		if cfg.Schedule != want {
-			t.Errorf("%s: schedule = %+v, want %+v", tc.name, cfg.Schedule, want)
+		if cfg.RecentLimit != defaultRecentLimit {
+			t.Errorf("%s: recentLimit = %d, want %d", tc.name, cfg.RecentLimit, defaultRecentLimit)
 		}
-		if !cfg.CloseToTray || cfg.Autostart {
-			t.Errorf("%s: desktop defaults = closeToTray %v, autostart %v", tc.name, cfg.CloseToTray, cfg.Autostart)
+		if cfg.KeepSource {
+			t.Errorf("%s: keepSource = true, want false", tc.name)
 		}
 	}
 }

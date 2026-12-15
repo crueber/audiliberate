@@ -10,9 +10,9 @@ import (
 
 // SyncResult summarizes a library sync.
 type SyncResult struct {
-	Fetched int
-	New     int
-	Full    bool
+	Fetched int  `json:"fetched"`
+	New     int  `json:"new"`
+	Full    bool `json:"full"`
 }
 
 // Sync pulls the library into the DB. Incremental syncs ask Audible only for
@@ -22,7 +22,7 @@ func (s *Store) Sync(ctx context.Context, client *audible.Client, full bool) (Sy
 	var before int
 	_ = s.db.QueryRow("SELECT COUNT(*) FROM books").Scan(&before)
 
-	extra := url.Values{}
+	extra := url.Values{"sort_by": {"-PurchaseDate"}}
 	if !full {
 		if last := s.GetMeta("last_library_sync"); last != "" {
 			if t, err := time.Parse(time.RFC3339, last); err == nil {
@@ -32,18 +32,32 @@ func (s *Store) Sync(ctx context.Context, client *audible.Client, full bool) (Sy
 		}
 	}
 
+	const pageSize = 1000
 	var all []audible.LibraryItem
-	page := 1
-	for {
-		items, total, err := client.LibraryPage(ctx, page, 1000, "", extra)
+	seen := make(map[string]struct{})
+	total := -1
+	for page := 1; ; page++ {
+		items, pageTotal, err := client.LibraryPage(ctx, page, pageSize, "", extra)
 		if err != nil {
 			return result, err
 		}
-		all = append(all, items...)
-		if len(items) == 0 || len(all) >= total {
+		if pageTotal >= 0 {
+			total = pageTotal
+		}
+		newOnPage := 0
+		for _, it := range items {
+			if it.ASIN != "" {
+				if _, ok := seen[it.ASIN]; ok {
+					continue
+				}
+				seen[it.ASIN] = struct{}{}
+			}
+			all = append(all, it)
+			newOnPage++
+		}
+		if len(items) == 0 || (total >= 0 && len(all) >= total) || (page > 1 && newOnPage == 0) || page >= 100 {
 			break
 		}
-		page++
 	}
 	if err := s.UpsertBooks(all); err != nil {
 		return result, err
@@ -59,6 +73,30 @@ func (s *Store) Sync(ctx context.Context, client *audible.Client, full bool) (Sy
 	if full {
 		_ = s.SetMeta("last_full_sync", now)
 	}
+	return result, nil
+}
+
+// SyncRecent fetches the most recently added/purchased items from Audible and
+// upserts them into the database without pulling the entire historical catalog.
+func (s *Store) SyncRecent(ctx context.Context, client *audible.Client, limit int) (SyncResult, error) {
+	var result SyncResult
+	var before int
+	_ = s.db.QueryRow("SELECT COUNT(*) FROM books").Scan(&before)
+
+	items, err := client.RecentLibrary(ctx, limit)
+	if err != nil {
+		return result, err
+	}
+	if err := s.UpsertBooks(items); err != nil {
+		return result, err
+	}
+	result.Fetched = len(items)
+
+	var after int
+	_ = s.db.QueryRow("SELECT COUNT(*) FROM books").Scan(&after)
+	result.New = after - before
+
+	_ = s.SetMeta("last_library_sync", time.Now().UTC().Format(time.RFC3339))
 	return result, nil
 }
 

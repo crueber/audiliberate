@@ -38,6 +38,12 @@ func main() {
 		fmt.Printf("audiliberate %s (commit %s, built %s)\n", version, commit, date)
 	case "run":
 		runCmd(os.Args[2:])
+	case "download":
+		stageCmd("download", os.Args[2:])
+	case "convert":
+		stageCmd("convert", os.Args[2:])
+	case "move":
+		stageCmd("move", os.Args[2:])
 	case "daemon":
 		daemonCmd(os.Args[2:])
 	case "list":
@@ -57,10 +63,13 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: audiliberate <run|daemon|list|verify|sync|reconcile|auth|version> [flags]")
+	fmt.Fprintln(os.Stderr, "usage: audiliberate <download|convert|move|run|daemon|list|verify|sync|reconcile|auth|version> [flags]")
 	fmt.Fprintln(os.Stderr, "  auth import -auth audible.json [-marketplace us]")
 	fmt.Fprintln(os.Stderr, "  sync [-full]")
 	fmt.Fprintln(os.Stderr, "  reconcile -library ~/Audiobooks")
+	fmt.Fprintln(os.Stderr, "  download -asin <asin[,asin]> [-work dir] [-prefer best|aaxc|aax]")
+	fmt.Fprintln(os.Stderr, "  convert -asin <asin[,asin]> [-work dir]")
+	fmt.Fprintln(os.Stderr, "  move -asin <asin[,asin]> [-dest ~/Audiobooks] [-naming ...] [-keep-source]")
 	fmt.Fprintln(os.Stderr, "  run -asin <asin[,asin]> | -all [-since YYYY-MM-DD] [-dry-run]")
 	fmt.Fprintln(os.Stderr, "  daemon [-schedule 03:30] [-interval 24h] [-once] [-no-sync]")
 	fmt.Fprintln(os.Stderr, "  list [-parts] [-limit N]")
@@ -89,6 +98,75 @@ func authClient(st *store.Store) (*audible.Auth, *audible.Client) {
 		fatal(fmt.Errorf("no auth in database; run: audiliberate auth import -auth audible.json (%w)", err))
 	}
 	return auth, audible.New(auth)
+}
+
+func stageCmd(stage string, args []string) {
+	cfg := pipeline.DefaultConfig()
+	fs := flag.NewFlagSet(stage, flag.ExitOnError)
+	db := fs.String("db", defaultDB(), "database path")
+	fs.StringVar(&cfg.WorkDir, "work", cfg.WorkDir, "staging dir")
+	dest := fs.String("dest", cfg.LibraryDir, "destination library dir (for move)")
+	fs.StringVar(&cfg.Prefer, "prefer", cfg.Prefer, "best | aaxc | aax")
+	fs.StringVar(&cfg.Naming, "naming", "", "output template (default {author}/{title}/{title}.m4b)")
+	asinFlag := fs.String("asin", "", "comma-separated ASIN(s)")
+	overwrite := fs.Bool("overwrite", false, "re-download / overwrite existing files")
+	keepSource := fs.Bool("keep-source", false, "keep staging files after move")
+	fs.Parse(args)
+
+	var asins []string
+	for _, a := range strings.Split(*asinFlag, ",") {
+		if a = strings.TrimSpace(a); a != "" {
+			asins = append(asins, a)
+		}
+	}
+	if len(asins) == 0 {
+		fmt.Fprintln(os.Stderr, "error: -asin is required")
+		os.Exit(2)
+	}
+	cfg.LibraryDir = *dest
+	cfg.Overwrite = *overwrite
+	cfg.KeepSource = *keepSource
+	cfg.LocalOnly = stage != "download"
+
+	st := openDB(*db)
+	defer st.Close()
+	cfg.Store = st
+
+	ctx, cancel := context.WithTimeout(context.Background(), 24*time.Hour)
+	defer cancel()
+
+	p, err := pipeline.New(cfg)
+	if err != nil {
+		fatal(err)
+	}
+	var results []pipeline.BookResult
+	switch stage {
+	case "download":
+		results, err = p.Download(ctx, asins, pipeline.StageOptions{})
+	case "convert":
+		results, err = p.Convert(ctx, asins, pipeline.StageOptions{})
+	case "move":
+		results, err = p.Move(ctx, asins, *dest, pipeline.StageOptions{})
+	}
+	if err != nil {
+		fatal(err)
+	}
+	var done, skipped, failed int
+	for _, r := range results {
+		switch r.Status {
+		case pipeline.StatusDone:
+			done++
+		case pipeline.StatusSkipped:
+			skipped++
+		case pipeline.StatusFailed:
+			failed++
+			fmt.Fprintf(os.Stderr, "%s failed: %s\n", r.ASIN, r.Error)
+		}
+	}
+	fmt.Printf("%s summary: %d done, %d skipped, %d failed\n", stage, done, skipped, failed)
+	if failed > 0 {
+		os.Exit(1)
+	}
 }
 
 func runCmd(args []string) {

@@ -3,8 +3,68 @@ package mp4
 import (
 	"encoding/binary"
 	"fmt"
+	"io"
 	"os"
 )
+
+const maxMoovSize = 128 << 20 // 128 MiB guard against corrupted moov headers
+
+// TopLevelBox describes a top-level ISO BMFF box's byte range inside a file.
+type TopLevelBox struct {
+	Type   string
+	Offset int64
+	Size   int64
+	Header int64
+}
+
+// ScanTopLevel walks top-level boxes without reading media payloads into RAM.
+func ScanTopLevel(r io.ReaderAt, size int64) ([]TopLevelBox, error) {
+	var out []TopLevelBox
+	var off int64
+	for off+8 <= size {
+		var hdr [16]byte
+		if _, err := r.ReadAt(hdr[:8], off); err != nil {
+			return nil, err
+		}
+		boxSize := int64(binary.BigEndian.Uint32(hdr[:4]))
+		typ := string(hdr[4:8])
+		header := int64(8)
+		if boxSize == 1 {
+			if off+16 > size {
+				return nil, fmt.Errorf("mp4: truncated 64-bit box")
+			}
+			if _, err := r.ReadAt(hdr[8:16], off+8); err != nil {
+				return nil, err
+			}
+			u := binary.BigEndian.Uint64(hdr[8:16])
+			if u > uint64(size-off) {
+				return nil, fmt.Errorf("mp4: bad top-level 64-bit box %q at %d", typ, off)
+			}
+			boxSize = int64(u)
+			header = 16
+		} else if boxSize == 0 {
+			boxSize = size - off
+		}
+		if boxSize < header || boxSize > size-off {
+			return nil, fmt.Errorf("mp4: bad top-level box %q at %d", typ, off)
+		}
+		out = append(out, TopLevelBox{Type: typ, Offset: off, Size: boxSize, Header: header})
+		off += boxSize
+	}
+	return out, nil
+}
+
+// ReadBox reads one top-level box up to maxBytes.
+func ReadBox(r io.ReaderAt, b TopLevelBox, maxBytes int64) ([]byte, error) {
+	if b.Size < 0 || b.Size > maxBytes {
+		return nil, fmt.Errorf("mp4: %s box too large (%d bytes)", b.Type, b.Size)
+	}
+	buf := make([]byte, b.Size)
+	if _, err := r.ReadAt(buf, b.Offset); err != nil {
+		return nil, err
+	}
+	return buf, nil
+}
 
 // ReadMoov reads only the moov box from a file. This keeps reconciliation
 // cheap even for multi-gigabyte M4Bs.
@@ -18,39 +78,14 @@ func ReadMoov(path string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	size := fi.Size()
-	var off int64
-	for off+8 <= size {
-		var hdr [16]byte
-		if _, err := f.ReadAt(hdr[:8], off); err != nil {
-			return nil, err
+	boxes, err := ScanTopLevel(f, fi.Size())
+	if err != nil {
+		return nil, err
+	}
+	for _, b := range boxes {
+		if b.Type == "moov" {
+			return ReadBox(f, b, maxMoovSize)
 		}
-		boxSize := int64(binary.BigEndian.Uint32(hdr[:4]))
-		typ := string(hdr[4:8])
-		header := int64(8)
-		if boxSize == 1 {
-			if off+16 > size {
-				return nil, fmt.Errorf("mp4: truncated 64-bit box")
-			}
-			if _, err := f.ReadAt(hdr[8:16], off+8); err != nil {
-				return nil, err
-			}
-			boxSize = int64(binary.BigEndian.Uint64(hdr[8:16]))
-			header = 16
-		} else if boxSize == 0 {
-			boxSize = size - off
-		}
-		if boxSize < header || off+boxSize > size {
-			return nil, fmt.Errorf("mp4: bad top-level box %q at %d", typ, off)
-		}
-		if typ == "moov" {
-			buf := make([]byte, boxSize)
-			if _, err := f.ReadAt(buf, off); err != nil {
-				return nil, err
-			}
-			return buf, nil
-		}
-		off += boxSize
 	}
 	return nil, fmt.Errorf("mp4: no moov found")
 }

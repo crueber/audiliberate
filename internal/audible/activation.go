@@ -10,16 +10,24 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 )
 
 // FetchActivationBytes refreshes the activation blob using the website cookies
 // and returns the 8-char activation hex string.
 func FetchActivationBytes(ctx context.Context, af *AuthFile, domain string) (string, error) {
+	if domain == "" {
+		domain = "com"
+	} else if vd, ok := validDomain(domain); ok {
+		domain = vd
+	} else {
+		return "", fmt.Errorf("audible: untrusted domain %q", domain)
+	}
 	token, err := playerToken(ctx, af, domain)
 	if err != nil {
 		return "", err
 	}
-	blob, err := activationBlob(ctx, token)
+	blob, err := activationBlob(ctx, token, domain)
 	if err != nil {
 		return "", err
 	}
@@ -45,10 +53,21 @@ func playerToken(ctx context.Context, af *AuthFile, domain string) (string, erro
 	if cookie := cookieHeader(af); cookie != "" {
 		req.Header.Set("Cookie", cookie)
 	}
-	client := &http.Client{Timeout: 60e9}
+	client := &http.Client{
+		Timeout: 60 * time.Second,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return fmt.Errorf("audible: too many redirects")
+			}
+			if !strings.EqualFold(req.URL.Scheme, "https") || !IsTrustedAudibleHost(req.URL.Hostname()) {
+				return fmt.Errorf("audible: refusing redirect to untrusted host %q", req.URL.Hostname())
+			}
+			return nil
+		},
+	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", err
+		return "", RedactURLError(err)
 	}
 	defer resp.Body.Close()
 	io.Copy(io.Discard, resp.Body)
@@ -60,15 +79,19 @@ func playerToken(ctx context.Context, af *AuthFile, domain string) (string, erro
 	return token, nil
 }
 
-func activationBlob(ctx context.Context, token string) ([]byte, error) {
-	base := "https://www.audible.com/license/licenseForCustomerToken"
+func activationBlob(ctx context.Context, token, domain string) ([]byte, error) {
+	if domain == "" {
+		domain = "com"
+	}
+	base := "https://www.audible." + domain + "/license/licenseForCustomerToken"
+	client := &http.Client{Timeout: 60 * time.Second}
 	get := func(params url.Values) ([]byte, error) {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"?"+params.Encode(), nil)
 		if err != nil {
 			return nil, err
 		}
 		req.Header.Set("User-Agent", "Audible Download Manager")
-		resp, err := http.DefaultClient.Do(req)
+		resp, err := client.Do(req)
 		if err != nil {
 			return nil, err
 		}

@@ -4,33 +4,30 @@ Audiliberate ships two things:
 
 - **`audiliberate`** — the headless sync/download/decrypt/merge CLI. Pure Go,
   builds with `CGO_ENABLED=0` for all six OS/arch combinations.
-- **`audiliberate.app` / `.exe` / Linux desktop app** — the Wails v3 GUI. It links
-  the platform webview, so each OS is built and packaged on its own runner.
-
-Nothing here needs Docker to *use*. Docker is only an optional way to
-cross-compile the desktop binary from the wrong host; it cannot produce a
-signed Windows installer, a signed/notarized macOS app, or a DMG.
+- **`audiliberate.app` / `.dmg` / `.AppImage` / `.exe`** — the Wails v3.1.0 GUI
+  built with `purego` (`CGO_ENABLED=0`). Both macOS Universal `.dmg` (via pure-Go
+  `github.com/leaanthony/dmg` + `applesign`) and Linux `.AppImage` (via pure-Go
+  `appimage.CreateNative` + SquashFS) build directly on Linux Forgejo inside the
+  pinned `golang:1.27` container without Xcode, `hdiutil`, FUSE, or `linuxdeploy`.
 
 ## Artifact matrix
 
 | Platform | CLI | Desktop |
 | --- | --- | --- |
-| Linux amd64/arm64 | `.tar.gz` | `.tar.gz`, `.deb`, optional `.AppImage` |
+| Linux amd64/arm64 | `.tar.gz` | `.AppImage` (pure-Go SquashFS), optional `.deb` |
 | Windows amd64/arm64 | `.zip` | `.zip` (exe), NSIS `-installer.exe` |
-| macOS amd64/arm64 | `.tar.gz` | `.zip` containing `.app`, optional `.dmg` |
+| macOS universal (arm64 + amd64) | `.tar.gz` | `.dmg` (pure-Go universal + ad-hoc signed, built on Linux or macOS) |
 
 Release archives are named:
 
 ```
 audiliberate_<version>_<os>_<arch>.tar.gz             # CLI, linux/darwin
 audiliberate_<version>_windows_<arch>.zip             # CLI
-audiliberate-desktop_<version>_linux_<arch>.tar.gz    # desktop bundle
-audiliberate_<version>_<arch>.deb                     # desktop DEB
-audiliberate-desktop_<version>_linux_<arch>.AppImage  # desktop, best effort
+audiliberate-desktop_<version>_linux_<arch>.AppImage  # desktop Linux AppImage
+audiliberate_<version>_<arch>.deb                     # optional desktop DEB
 audiliberate-desktop_<version>_windows_amd64.zip      # desktop exe
 audiliberate-desktop_<version>_windows_amd64_installer.exe
-audiliberate-desktop_<version>_macos_arm64.zip        # contains audiliberate.app
-audiliberate-desktop_<version>_macos_arm64.dmg        # CI, best effort
+audiliberate-desktop_<version>_macos_universal.dmg    # universal macOS DMG
 ```
 
 `<version>` is `git describe --tags --always --dirty` with the leading `v`
@@ -48,9 +45,8 @@ ls dist/cli/
 ```
 
 The script sets `CGO_ENABLED=0`, `-trimpath`, `-buildvcs=false`, and version
-ldflags (`main.version`, `main.commit`, `main.date`). The CLI does not yet
-declare those variables; the flags become live as soon as it does. VCS
-metadata is still inspectable with `go version -m bin/audiliberate`.
+ldflags (`main.version`, `main.commit`, `main.date`). VCS metadata is also
+inspectable with `go version -m bin/audiliberate`.
 
 Overrides: `VERSION=... COMMIT=... OUT_DIR=... scripts/packaging/build-cli.sh`.
 
@@ -84,24 +80,21 @@ wails3 build -tags gtk3
 CI uses `-tags gtk3` deliberately. The default `nfpm.yaml` depends on
 `libgtk-3-0` + `libwebkit2gtk-4.1-0`.
 
-### Package locally
+### Package locally (pure Go, Linux & macOS)
 
 ```bash
-scripts/packaging/build-desktop.sh              # tar.gz + DEB
-MAKE_APPIMAGE=1 scripts/packaging/build-desktop.sh
-TAGS= scripts/packaging/build-desktop.sh        # GTK4 build
+scripts/packaging/build-desktop.sh
 ```
 
-Outputs are in `dist/desktop/`. The tar.gz contains the binary, a `.desktop`
-file, a 1024×1024 icon, `README.md`, and this document.
+`desktop/wails.yaml` defines `macos` (`darwin/universal` `.dmg` via `purego`) and
+`linux` (`linux/amd64` `.AppImage` via `purego` + `gtk3` + `appimage.CreateNative`).
+On Linux, `scripts/packaging/build-desktop.sh` produces **both** the macOS
+Universal `.dmg` and the Linux `.AppImage` in `dist/desktop/` with `SHA256SUMS`.
+Set `MAKE_DEB=1` on Linux to also generate a `.deb`.
 
-`wails3 task linux:create:appimage` downloads `linuxdeploy` on first use and
-executes it with `--appimage-extract-and-run`, so FUSE is not required in CI.
-AppImage creation is treated as best effort.
-
-**DMG creation is macOS-only.** Wails' `darwin:create:dmg` task is tagged
-`platforms: [darwin]`, and the tool needs `hdiutil`/Finder. Do not expect a
-usable DMG from a Linux build.
+No `linuxdeploy`, FUSE, `hdiutil`, or Xcode is needed for Forgejo Linux builds.
+For public macOS distribution without Gatekeeper warnings, GitHub's `macos-15`
+job still supports optional Apple Developer ID signing and notarization secrets.
 
 ## Windows desktop
 

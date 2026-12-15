@@ -2,22 +2,18 @@ package main
 
 import (
 	"embed"
-	"flag"
 	"log"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
-	"github.com/wailsapp/wails/v3/pkg/events"
 )
 
 //go:embed all:frontend/dist
 var assets embed.FS
 
-func main() {
-	// Only an explicit --hidden (used by the login item) starts in the tray.
-	// A normal double-click always shows the window.
-	hidden := flag.Bool("hidden", false, "start hidden in the system tray")
-	flag.Parse()
+//go:embed build/appicon.png
+var appIcon []byte
 
+func main() {
 	cfg := loadConfig()
 	// First launch: write the defaults down so the marketplace and folders are
 	// real, editable settings instead of in-memory fallbacks.
@@ -25,11 +21,7 @@ func main() {
 		log.Printf("config: %v", err)
 	}
 	appService := NewAppService(cfg)
-	scheduler := NewScheduler(appService)
-	appService.SetScheduler(scheduler)
 
-	// Say which first screen the window will show, so a headless smoke test and
-	// a support log agree with what the user sees.
 	if st := appService.State(); st.FirstRun {
 		log.Printf("first run: no device in %s — showing the sign-in screen", cfg.DBPath)
 	} else if st.Notice != "" {
@@ -39,6 +31,7 @@ func main() {
 	app := application.New(application.Options{
 		Name:        "Audiliberate",
 		Description: "Audible library → tagged, chaptered M4B",
+		Icon:        appIcon,
 		Services: []application.Service{
 			application.NewService(&SystemService{}),
 			application.NewService(appService),
@@ -51,51 +44,26 @@ func main() {
 		},
 	})
 
-	window := app.Window.NewWithOptions(application.WebviewWindowOptions{
+	_ = app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title:            "Audiliberate",
-		Width:            1100,
-		Height:           720,
-		MinWidth:         820,
-		MinHeight:        560,
+		Width:            1120,
+		Height:           760,
+		MinWidth:         840,
+		MinHeight:        580,
 		BackgroundColour: application.NewRGB(12, 14, 20),
 		URL:              "/",
-		Hidden:           *hidden,
 		Mac: application.MacWindow{
-			TitleBar: application.MacTitleBarHiddenInset,
+			TitleBar: application.MacTitleBarDefault,
 			Backdrop: application.MacBackdropNormal,
+		},
+		Linux: application.LinuxWindow{
+			Icon: appIcon,
 		},
 	})
 
-	// Close-to-tray: hide instead of quitting. The hook reads the live setting,
-	// so toggling it in Settings applies to the next close without a restart,
-	// and Quit from the tray/menu still exits for real.
-	window.RegisterHook(events.Common.WindowClosing, func(event *application.WindowEvent) {
-		if !appService.closeToTray() {
-			return
-		}
-		window.Hide()
-		event.Cancel()
-	})
-
-	trayUI := newTray(app, window, appService, scheduler)
-	trayUI.watchTrayEvents()
-
 	app.OnShutdown(func() {
-		scheduler.Stop()
 		_ = appService.Stop()
 	})
-
-	// Re-register a moved binary at login: the stored preference says the user
-	// wants autostart, so make sure the OS entry still points here.
-	if cfg.Autostart {
-		go func() {
-			if _, err := appService.SetAutostart(true); err != nil {
-				log.Printf("autostart: %v", err)
-			}
-		}()
-	}
-
-	scheduler.Start()
 
 	if err := app.Run(); err != nil {
 		log.Fatal(err)
