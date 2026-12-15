@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.3] - 2026-12-15
+
+### Fixed
+- **Large (>4 GiB) & >255-chapter M4B container compatibility (`internal/merge`, `internal/decrypt`):**
+  - Decode input parts whose trailing `mdat` uses MP4 32-bit size `0` ("to EOF") instead of failing `merge.M4B` and falling back to uncleaned `.raw.m4b` output.
+  - Omit the 255-chapter-limited Nero `chpl` box when a book has more than 255 chapters (preserving all chapters via the 64-bit QuickTime `text` chapter track + `co64`), and truncate `chpl` chapter titles cleanly on UTF-8 boundaries to `<= 255` bytes.
+  - Detect corrupt/32-bit-wrapped chapter tables (`stco` >4 GiB, truncated `mdhd`/`stts` durations, or invalid UTF-8/control bytes) and prefer clean Audible API chapters + sample-entry boxes.
+  - Chunk merged audio sample tables in `1024`-sample chunks (`stsc`/`co64`) and strip decrypted `free`/`adrm`/`aabd`/`sinf` child boxes from audio sample entries and `aaxc`/`aax ` from `ftyp` compatible brands.
+
 ## [1.0.2] - 2026-12-15
 
 ### Added
@@ -45,7 +54,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Initial headless CLI (`cmd/audiliberate`), PKCE login helper (`cmd/audiblelogin`), pure-Go Audible client, SQLite state store, and AAX/AAXC/multipart merge pipeline foundation.
 
-[Unreleased]: https://github.com/crueber/audiliberate/compare/v1.0.2...HEAD
+[Unreleased]: https://github.com/crueber/audiliberate/compare/v1.0.3...HEAD
+[1.0.3]: https://github.com/crueber/audiliberate/compare/v1.0.2...v1.0.3
 [1.0.2]: https://github.com/crueber/audiliberate/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/crueber/audiliberate/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/crueber/audiliberate/compare/v0.1.0...v1.0.0

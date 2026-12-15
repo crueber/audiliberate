@@ -136,15 +136,32 @@ func buildUdta(meta Metadata, chapters []Chapter) *mp4.UdtaBox {
 	udta := &mp4.UdtaBox{}
 	udta.AddChild(metaBox)
 
-	if len(chapters) > 0 {
+	if len(chapters) > 0 && len(chapters) <= 255 {
 		chpl := &mp4.ChplBox{Version: 1}
 		for _, c := range chapters {
 			chpl.Chapters = append(chpl.Chapters, mp4.NeroChapter{
 				Start: uint64(c.Start*10000000 + 0.5),
-				Title: c.Title,
+				Title: truncateUTF8(c.Title, 255),
 			})
 		}
 		udta.AddChild(chpl)
 	}
 	return udta
+}
+
+func truncateUTF8(s string, maxBytes int) string {
+	if maxBytes <= 0 {
+		return ""
+	}
+	if len(s) <= maxBytes {
+		return s
+	}
+	end := 0
+	for i := range s {
+		if i > maxBytes {
+			break
+		}
+		end = i
+	}
+	return s[:end]
 }

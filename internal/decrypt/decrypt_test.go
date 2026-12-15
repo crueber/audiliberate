@@ -152,6 +152,17 @@ func TestStreamingDecryptBothMoovOrdersAndNonAACCodec(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			ftyp := mp4.Top(boxes, "ftyp")
+			if ftyp == nil {
+				t.Fatal("missing ftyp box")
+			}
+			ftypPayload := ftyp.Payload(out)
+			if got := string(ftypPayload[:4]); got != "M4B " {
+				t.Fatalf("ftyp major_brand = %q, want %q", got, "M4B ")
+			}
+			if bytes.Contains(ftypPayload[8:], []byte("aaxc")) || bytes.Contains(ftypPayload[8:], []byte("aax ")) {
+				t.Fatalf("ftyp compatible_brands still contains aax/aaxc: %q", ftypPayload[8:])
+			}
 			moov := mp4.Top(boxes, "moov")
 			audio := mp4.Track(moov, out, "soun")
 			stsd := audio.Find("stsd")
@@ -166,6 +177,99 @@ func TestStreamingDecryptBothMoovOrdersAndNonAACCodec(t *testing.T) {
 				got := out[s.Offset : s.Offset+s.Size]
 				if !bytes.Equal(got, plainSample) {
 					t.Fatalf("sample %d mismatch: got %x want %x", i, got, plainSample)
+				}
+			}
+		})
+	}
+}
+
+func TestDecryptScrubsFtypCompatibleBrands(t *testing.T) {
+	key := []byte("0123456789abcdef")
+	iv := []byte("fedcba9876543210")
+	plainSample := bytes.Repeat([]byte{0x5a}, 32)
+
+	for _, tc := range []struct {
+		name           string
+		major          string
+		compatBrands   string
+		wantCompatList []string
+	}{
+		{
+			name:           "replaces_aaxc_with_M4B_when_absent",
+			major:          "aaxc",
+			compatBrands:   "aaxciso2mp42",
+			wantCompatList: []string{"M4B ", "iso2", "mp42"},
+		},
+		{
+			name:           "replaces_aaxc_with_M4A_when_M4B_present",
+			major:          "aaxc",
+			compatBrands:   "aaxcM4B mp42isom",
+			wantCompatList: []string{"M4A ", "M4B ", "mp42", "isom"},
+		},
+		{
+			name:           "replaces_aax_with_isom_when_M4B_and_M4A_present",
+			major:          "aax ",
+			compatBrands:   "aax M4B M4A isom",
+			wantCompatList: []string{"isom", "M4B ", "M4A ", "isom"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := buildStreamingFixture(t, false, "aavd", "", key, iv, plainSample)
+			// Replace the ftyp box in buildStreamingFixture's output while keeping box length identical.
+			copy(raw[8:12], tc.major)
+			newCompat := []byte(tc.compatBrands)
+			// Rebuild raw with exact new ftyp size and adjusted stco chunk offset.
+			boxes, err := mp4.Parse(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			oldFtyp := mp4.Top(boxes, "ftyp")
+			newFtyp := mkBox("ftyp", append([]byte(tc.major+"\x00\x00\x02\x00"), newCompat...))
+			delta := int64(len(newFtyp)) - oldFtyp.Size
+			rest := append([]byte(nil), raw[oldFtyp.End():]...)
+			patched := append(newFtyp, rest...)
+			pboxes, err := mp4.Parse(patched)
+			if err != nil {
+				t.Fatal(err)
+			}
+			stco := mp4.Top(pboxes, "moov").Find("stco")
+			offPos := stco.Offset + stco.Header + 8
+			oldChunkOff := int64(binary.BigEndian.Uint32(patched[offPos : offPos+4]))
+			binary.BigEndian.PutUint32(patched[offPos:offPos+4], uint32(oldChunkOff+delta))
+
+			dir := t.TempDir()
+			inPath := filepath.Join(dir, "in.aaxc")
+			outPath := filepath.Join(dir, "out.m4b")
+			if err := os.WriteFile(inPath, patched, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := File(inPath, outPath, AAXC, nil, key, iv); err != nil {
+				t.Fatalf("File: %v", err)
+			}
+
+			out, err := os.ReadFile(outPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			outBoxes, err := mp4.Parse(out)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ftyp := mp4.Top(outBoxes, "ftyp")
+			payload := ftyp.Payload(out)
+			if got := string(payload[:4]); got != "M4B " {
+				t.Fatalf("major_brand = %q, want M4B ", got)
+			}
+			var gotCompat []string
+			for i := 8; i+4 <= len(payload); i += 4 {
+				gotCompat = append(gotCompat, string(payload[i:i+4]))
+			}
+			if len(gotCompat) != len(tc.wantCompatList) {
+				t.Fatalf("compat brands = %v, want %v", gotCompat, tc.wantCompatList)
+			}
+			for i := range tc.wantCompatList {
+				if gotCompat[i] != tc.wantCompatList[i] {
+					t.Fatalf("compat brand[%d] = %q, want %q (all=%v)", i, gotCompat[i], tc.wantCompatList[i], gotCompat)
 				}
 			}
 		})

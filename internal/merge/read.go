@@ -3,15 +3,21 @@ package merge
 import (
 	"encoding/binary"
 	"fmt"
+	"io"
+	"math"
 	"os"
+	"unicode/utf8"
+
+	internalmp4 "audiliberate/internal/mp4"
 
 	"github.com/Eyevinn/mp4ff/mp4"
 )
 
 type part struct {
-	path string
-	file *os.File
-	f    *mp4.File
+	path     string
+	file     *os.File
+	fileSize int64
+	f        *mp4.File
 
 	audio      *mp4.TrakBox
 	stbl       *mp4.StblBox
@@ -20,12 +26,13 @@ type part struct {
 	timescale  uint32
 	audioBytes uint64
 
-	chapter       *mp4.TrakBox
-	chapterStbl   *mp4.StblBox
-	chapterTitles []string
-	chapterDurs   []uint32
-	chapterScale  uint32
-	chapterBytes  []byte
+	chapter         *mp4.TrakBox
+	chapterStbl     *mp4.StblBox
+	chapterTitles   []string
+	chapterDurs     []uint32
+	chapterScale    uint32
+	chapterBytes    []byte
+	chaptersCorrupt bool
 
 	cover     []byte
 	coverType uint32
@@ -37,12 +44,19 @@ func openPart(path string) (*part, error) {
 	if err != nil {
 		return nil, err
 	}
-	mp4f, err := mp4.DecodeFile(f, mp4.WithDecodeMode(mp4.DecModeLazyMdat))
+	fi, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	fileSize := fi.Size()
+
+	mp4f, err := decodePartMP4(f, fileSize)
 	if err != nil {
 		f.Close()
 		return nil, fmt.Errorf("merge: %s: %w", path, err)
 	}
-	p := &part{path: path, file: f, f: mp4f, tags: readTags(mp4f.Moov)}
+	p := &part{path: path, file: f, fileSize: fileSize, f: mp4f, tags: readTags(mp4f.Moov)}
 	if mp4f.Moov == nil || mp4f.Moov.Mvhd == nil {
 		f.Close()
 		return nil, fmt.Errorf("merge: %s: no moov/mvhd", path)
@@ -87,34 +101,60 @@ func openPart(path string) (*part, error) {
 		p.audioBytes += uint64(p.stbl.Stsz.GetSampleSize(i))
 	}
 
-	if p.chapter != nil && p.chapter.Mdia != nil && p.chapter.Mdia.Minf != nil && p.chapter.Mdia.Minf.Stbl != nil {
+	if p.chapter != nil && p.chapter.Mdia != nil && p.chapter.Mdia.Mdhd != nil && p.chapter.Mdia.Minf != nil && p.chapter.Mdia.Minf.Stbl != nil {
 		p.chapterStbl = p.chapter.Mdia.Minf.Stbl
 		p.chapterScale = p.chapter.Mdia.Mdhd.Timescale
-		cn := int(p.chapterStbl.Stsz.GetNrSamples())
-		if cn > 0 {
-			for i := 1; i <= cn; i++ {
-				p.chapterDurs = append(p.chapterDurs, p.chapterStbl.Stts.GetDur(uint32(i)))
-			}
-			data, err := mp4f.ReadSampleData(p.chapter, 1, uint32(cn), f, nil)
-			if err == nil {
-				p.chapterBytes = data
-				off := 0
+		if p.chapterStbl.Stco != nil && fileSize > math.MaxUint32 {
+			p.chaptersCorrupt = true
+		}
+		if p.chapterStbl.Stsz != nil && p.chapterStbl.Stts != nil {
+			cn := int(p.chapterStbl.Stsz.GetNrSamples())
+			if cn > 0 {
+				var chDurSum uint64
 				for i := 1; i <= cn; i++ {
-					size := int(p.chapterStbl.Stsz.GetSampleSize(i))
-					if off+size > len(data) {
-						break
+					dur := p.chapterStbl.Stts.GetDur(uint32(i))
+					p.chapterDurs = append(p.chapterDurs, dur)
+					chDurSum += uint64(dur)
+				}
+				if p.chapterScale > 0 && p.duration > 0 {
+					mdhdDur := float64(p.chapter.Mdia.Mdhd.Duration) / float64(p.chapterScale)
+					sttsDur := float64(chDurSum) / float64(p.chapterScale)
+					if (p.chapter.Mdia.Mdhd.Duration > 0 && mdhdDur < p.duration*0.5) || (chDurSum > 0 && sttsDur < p.duration*0.5) {
+						p.chaptersCorrupt = true
 					}
-					raw := data[off : off+size]
-					off += size
-					title := ""
-					if len(raw) >= 2 {
-						l := int(binary.BigEndian.Uint16(raw[:2]))
-						if l > len(raw)-2 {
-							l = len(raw) - 2
+				}
+				data, err := mp4f.ReadSampleData(p.chapter, 1, uint32(cn), f, nil)
+				if err != nil {
+					p.chaptersCorrupt = true
+				} else {
+					p.chapterBytes = data
+					off := 0
+					for i := 1; i <= cn; i++ {
+						size := int(p.chapterStbl.Stsz.GetSampleSize(i))
+						if off+size > len(data) {
+							p.chaptersCorrupt = true
+							break
 						}
-						title = string(raw[2 : 2+l])
+						raw := data[off : off+size]
+						off += size
+						title := ""
+						if len(raw) < 2 {
+							p.chaptersCorrupt = true
+						} else {
+							l := int(binary.BigEndian.Uint16(raw[:2]))
+							if l > len(raw)-2 {
+								p.chaptersCorrupt = true
+							} else {
+								cand := string(raw[2 : 2+l])
+								if !utf8.ValidString(cand) || hasControlChars(cand) {
+									p.chaptersCorrupt = true
+								} else {
+									title = cand
+								}
+							}
+						}
+						p.chapterTitles = append(p.chapterTitles, title)
 					}
-					p.chapterTitles = append(p.chapterTitles, title)
 				}
 			}
 		}
@@ -235,4 +275,34 @@ func findName(item mp4.Box) (*mp4.NameBox, bool) {
 		}
 	}
 	return nil, false
+}
+
+func decodePartMP4(f *os.File, fileSize int64) (*mp4.File, error) {
+	topBoxes, scanErr := internalmp4.ScanTopLevel(f, fileSize)
+	if scanErr == nil && len(topBoxes) > 0 {
+		last := topBoxes[len(topBoxes)-1]
+		if last.Type == "mdat" && last.Header == 8 {
+			var rawSize [4]byte
+			if _, err := f.ReadAt(rawSize[:], last.Offset); err == nil && binary.BigEndian.Uint32(rawSize[:]) == 0 {
+				mp4f, err := mp4.DecodeFile(io.NewSectionReader(f, 0, last.Offset), mp4.WithDecodeMode(mp4.DecModeLazyMdat))
+				if err != nil {
+					return nil, err
+				}
+				mdat := &mp4.MdatBox{StartPos: uint64(last.Offset)}
+				mdat.SetLazyDataSize(uint64(last.Size - last.Header))
+				mp4f.AddChild(mdat, uint64(last.Offset))
+				return mp4f, nil
+			}
+		}
+	}
+	return mp4.DecodeFile(f, mp4.WithDecodeMode(mp4.DecModeLazyMdat))
+}
+
+func hasControlChars(s string) bool {
+	for _, r := range s {
+		if (r < 0x20 && r != '\t' && r != '\n' && r != '\r') || r == 0x7f {
+			return true
+		}
+	}
+	return false
 }

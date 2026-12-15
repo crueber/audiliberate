@@ -15,6 +15,8 @@ import (
 	"github.com/Eyevinn/mp4ff/mp4"
 )
 
+const audioChunkSamples = 1024
+
 // Result summarizes a merged file.
 type Result struct {
 	Bytes    int64
@@ -55,8 +57,15 @@ func M4B(parts []string, meta Metadata, outPath string) (*Result, error) {
 	const movieTimescale = 1000
 	movieDuration := uint64(totalDuration*movieTimescale + 0.5)
 
+	chaptersCorrupt := false
+	for _, p := range ps {
+		if p.chaptersCorrupt {
+			chaptersCorrupt = true
+			break
+		}
+	}
 	chapters, chapterBytes, chapterSizes, chapterDurs := buildChapters(ps)
-	if shouldUseAPIChapters(chapters, meta.Chapters) {
+	if shouldUseAPIChapters(chapters, meta.Chapters, chaptersCorrupt) {
 		chapters, chapterBytes, chapterSizes, chapterDurs = buildChaptersFromAPI(meta.Chapters, totalDuration)
 	}
 	meta.fillFromTags(first.tags)
@@ -68,7 +77,15 @@ func M4B(parts []string, meta Metadata, outPath string) (*Result, error) {
 		meta.ASIN = first.tags["com.audiliberate:ASIN"]
 	}
 
-	var audioSizes []uint32
+	totalSamples := 0
+	for _, p := range ps {
+		totalSamples += int(p.stbl.Stsz.GetNrSamples())
+	}
+	if totalSamples == 0 {
+		return nil, fmt.Errorf("merge: no audio samples")
+	}
+
+	audioSizes := make([]uint32, 0, totalSamples)
 	var audioSttsCount, audioSttsDelta []uint32
 	var audioDuration uint64
 	for _, p := range ps {
@@ -91,22 +108,26 @@ func M4B(parts []string, meta Metadata, outPath string) (*Result, error) {
 
 	audioStts := &mp4.SttsBox{SampleCount: audioSttsCount, SampleTimeDelta: audioSttsDelta}
 	audioStsz := &mp4.StszBox{SampleNumber: uint32(len(audioSizes)), SampleSize: audioSizes}
+	numChunks := (totalSamples + audioChunkSamples - 1) / audioChunkSamples
 	audioStsc := &mp4.StscBox{}
-	chunk := uint32(1)
-	for _, p := range ps {
-		n := uint32(p.stbl.Stsz.GetNrSamples())
-		if n == 0 {
-			continue
-		}
-		if err := audioStsc.AddEntry(chunk, n, 1); err != nil {
+	if numChunks == 1 {
+		if err := audioStsc.AddEntry(1, uint32(totalSamples), 1); err != nil {
 			return nil, err
 		}
-		chunk++
+	} else {
+		if err := audioStsc.AddEntry(1, audioChunkSamples, 1); err != nil {
+			return nil, err
+		}
+		if rem := uint32(totalSamples % audioChunkSamples); rem != 0 {
+			if err := audioStsc.AddEntry(uint32(numChunks), rem, 1); err != nil {
+				return nil, err
+			}
+		}
 	}
-	audioCo64 := &mp4.Co64Box{ChunkOffset: make([]uint64, chunk-1)}
+	audioCo64 := &mp4.Co64Box{ChunkOffset: make([]uint64, numChunks)}
 
 	audioStbl := mp4.NewStblBox()
-	audioStbl.AddChild(first.stbl.Stsd)
+	audioStbl.AddChild(sanitizeAudioStsd(first.stbl.Stsd))
 	audioStbl.AddChild(audioStts)
 	audioStbl.AddChild(audioStsc)
 	audioStbl.AddChild(audioStsz)
@@ -220,15 +241,16 @@ func M4B(parts []string, meta Metadata, outPath string) (*Result, error) {
 
 	dataBase := ftyp.Size() + moov.Size() + mdat.HeaderSize()
 	var off uint64
-	idx := 0
-	for _, p := range ps {
-		n := uint32(p.stbl.Stsz.GetNrSamples())
-		if n == 0 {
-			continue
+	for c := 0; c < numChunks; c++ {
+		audioCo64.ChunkOffset[c] = dataBase + off
+		start := c * audioChunkSamples
+		end := start + audioChunkSamples
+		if end > len(audioSizes) {
+			end = len(audioSizes)
 		}
-		audioCo64.ChunkOffset[idx] = dataBase + off
-		idx++
-		off += p.audioBytes
+		for _, sz := range audioSizes[start:end] {
+			off += uint64(sz)
+		}
 	}
 	chapterBase := dataBase + audioBytes
 	off = 0
@@ -353,9 +375,32 @@ func findGmhd(p *part) mp4.Box {
 	return nil
 }
 
+func sanitizeAudioStsd(stsd *mp4.StsdBox) *mp4.StsdBox {
+	if stsd == nil {
+		return nil
+	}
+	for _, child := range stsd.Children {
+		ase, ok := child.(*mp4.AudioSampleEntryBox)
+		if !ok {
+			continue
+		}
+		ase.Sinf = nil
+		filtered := make([]mp4.Box, 0, len(ase.Children))
+		for _, c := range ase.Children {
+			switch c.Type() {
+			case "free", "adrm", "aabd", "sinf":
+				continue
+			}
+			filtered = append(filtered, c)
+		}
+		ase.Children = filtered
+	}
+	return stsd
+}
+
 func firstPartWithText(parts []*part) *part {
 	for _, p := range parts {
-		if p.chapter != nil && p.chapterStbl != nil && p.chapterStbl.Stsd != nil {
+		if !p.chaptersCorrupt && p.chapter != nil && p.chapterStbl != nil && p.chapterStbl.Stsd != nil {
 			return p
 		}
 	}
@@ -388,7 +433,7 @@ func buildChapters(parts []*part) ([]Chapter, []byte, []uint32, []uint32) {
 					end = start + 1
 				}
 				if strings.TrimSpace(title) == "" {
-					title = fmt.Sprintf("Part %d", pi+1)
+					title = fmt.Sprintf("Chapter %d", len(chapters)+1)
 				}
 				chapters = append(chapters, Chapter{Start: start, Title: title})
 				durations = append(durations, uint32((end-start)*timescale+0.5))
@@ -424,11 +469,11 @@ func isGenericChapterTitle(title string) bool {
 	return false
 }
 
-func shouldUseAPIChapters(embedded, api []Chapter) bool {
+func shouldUseAPIChapters(embedded, api []Chapter, embeddedCorrupt bool) bool {
 	if len(api) == 0 {
 		return false
 	}
-	if len(embedded) == 0 {
+	if embeddedCorrupt || len(embedded) == 0 {
 		return true
 	}
 	allGeneric := true
@@ -525,10 +570,7 @@ func defaultChapterGmhd() mp4.Box {
 }
 
 func chapterSample(title string) []byte {
-	b := []byte(title)
-	if len(b) > 65535 {
-		b = b[:65535]
-	}
+	b := []byte(truncateUTF8(title, 65535))
 	out := make([]byte, 2+len(b))
 	out[0] = byte(len(b) >> 8)
 	out[1] = byte(len(b))

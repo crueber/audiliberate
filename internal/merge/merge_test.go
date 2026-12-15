@@ -2,10 +2,15 @@ package merge
 
 import (
 	"bytes"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"unicode/utf8"
+
+	internalmp4 "audiliberate/internal/mp4"
 
 	"github.com/Eyevinn/mp4ff/mp4"
 )
@@ -15,12 +20,13 @@ import (
 // (the test never decodes them); the point is to exercise the box/sample-table
 // rewrite in M4B.
 type synthPart struct {
-	samples      int
-	sampleSize   uint32
-	sampleDelta  uint32
-	sampleValue  byte
-	chapterTitle []string
-	chapterDelta uint32
+	samples        int
+	sampleSize     uint32
+	sampleDelta    uint32
+	sampleValue    byte
+	chapterTitle   []string
+	chapterDelta   uint32
+	injectFreeInSE bool
 }
 
 // writeSynthPart builds a minimal progressive M4B with one audio track and one
@@ -36,7 +42,11 @@ func writeSynthPart(t *testing.T, path string, sp synthPart) {
 
 	// Audio track.
 	audioStsd := mp4.NewStsdBox()
-	audioStsd.AddChild(mp4.CreateAudioSampleEntryBox("mp4a", 2, 16, audioTimescale, mp4.CreateEsdsBox([]byte{0x12, 0x10})))
+	ase := mp4.CreateAudioSampleEntryBox("mp4a", 2, 16, audioTimescale, mp4.CreateEsdsBox([]byte{0x12, 0x10}))
+	if sp.injectFreeInSE {
+		ase.AddChild(mp4.NewFreeBox(make([]byte, 32)))
+	}
+	audioStsd.AddChild(ase)
 	audioSizes := make([]uint32, sp.samples)
 	for i := range audioSizes {
 		audioSizes[i] = sp.sampleSize
@@ -437,4 +447,415 @@ func TestM4BSynthesizesTextTrackFromAPIChapters(t *testing.T) {
 	if !bytes.Contains(data, []byte("Prologue")) || !bytes.Contains(data, []byte("Chapter One: Arrival")) {
 		t.Fatalf("synthesized text track missing chapter titles: %q", data)
 	}
+}
+
+func TestM4BSizeZeroMdat(t *testing.T) {
+	dir := t.TempDir()
+	inPath := filepath.Join(dir, "eof_mdat.m4b")
+	writeSynthPart(t, inPath, synthPart{
+		samples:      100,
+		sampleSize:   16,
+		sampleDelta:  1024,
+		sampleValue:  0x55,
+		chapterTitle: []string{"Opening", "Second"},
+		chapterDelta: 1161,
+	})
+
+	f, err := os.OpenFile(inPath, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fi, err := f.Stat()
+	if err != nil {
+		f.Close()
+		t.Fatal(err)
+	}
+	topBoxes, err := internalmp4.ScanTopLevel(f, fi.Size())
+	if err != nil {
+		f.Close()
+		t.Fatal(err)
+	}
+	var mdatBox *internalmp4.TopLevelBox
+	for i := range topBoxes {
+		if topBoxes[i].Type == "mdat" {
+			mdatBox = &topBoxes[i]
+		}
+	}
+	if mdatBox == nil {
+		f.Close()
+		t.Fatal("missing mdat box")
+	}
+	if _, err := f.WriteAt([]byte{0, 0, 0, 0}, mdatBox.Offset); err != nil {
+		f.Close()
+		t.Fatal(err)
+	}
+	if _, err := f.Seek(0, 0); err != nil {
+		f.Close()
+		t.Fatal(err)
+	}
+	if _, err := mp4.DecodeFile(f, mp4.WithDecodeMode(mp4.DecModeLazyMdat)); err == nil {
+		f.Close()
+		t.Fatal("expected mp4ff.DecodeFile to fail on size-0 mdat")
+	}
+	f.Close()
+
+	out := filepath.Join(dir, "merged.m4b")
+	res, err := M4B([]string{inPath}, Metadata{ASIN: "B000EOF01", Title: "EOF Mdat"}, out)
+	if err != nil {
+		t.Fatalf("M4B failed on size-0 mdat: %v", err)
+	}
+	if res.Chapters != 2 {
+		t.Fatalf("chapters = %d, want 2", res.Chapters)
+	}
+
+	outFile, err := os.Open(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer outFile.Close()
+	mp4f, err := mp4.DecodeFile(outFile)
+	if err != nil {
+		t.Fatalf("decode merged output: %v", err)
+	}
+	if mp4f.Mdat == nil || mp4f.Mdat.Size() <= 8 {
+		t.Fatalf("invalid merged mdat: %+v", mp4f.Mdat)
+	}
+	var audio *mp4.TrakBox
+	for _, trak := range mp4f.Moov.Traks {
+		if trak.Mdia != nil && trak.Mdia.Hdlr != nil && trak.Mdia.Hdlr.HandlerType == "soun" {
+			audio = trak
+		}
+	}
+	if audio == nil {
+		t.Fatal("missing audio track")
+	}
+	gotAudio, err := mp4f.ReadSampleData(audio, 1, 100, outFile, nil)
+	if err != nil {
+		t.Fatalf("ReadSampleData: %v", err)
+	}
+	if !bytes.Equal(gotAudio, bytes.Repeat([]byte{0x55}, 100*16)) {
+		t.Fatalf("audio bytes corrupted after size-0 mdat merge")
+	}
+}
+
+func TestM4BOver255ChaptersAndLongTitles(t *testing.T) {
+	dir := t.TempDir()
+
+	t.Run("300_chapters_omits_chpl", func(t *testing.T) {
+		p1 := filepath.Join(dir, "ch300.m4b")
+		titles := make([]string, 300)
+		titles[0] = strings.Repeat("😀", 70) // 280 UTF-8 bytes
+		for i := 1; i < len(titles); i++ {
+			titles[i] = fmt.Sprintf("Section %d", i+1)
+		}
+		writeSynthPart(t, p1, synthPart{
+			samples:      600,
+			sampleSize:   16,
+			sampleDelta:  1024,
+			sampleValue:  0x33,
+			chapterTitle: titles,
+			chapterDelta: 46,
+		})
+		out := filepath.Join(dir, "out300.m4b")
+		res, err := M4B([]string{p1}, Metadata{ASIN: "B000CH300", Title: "300 Chapters"}, out)
+		if err != nil {
+			t.Fatalf("M4B: %v", err)
+		}
+		if res.Chapters != 300 {
+			t.Fatalf("res.Chapters = %d, want 300", res.Chapters)
+		}
+
+		f, err := os.Open(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		mp4f, err := mp4.DecodeFile(f)
+		if err != nil {
+			t.Fatalf("DecodeFile: %v", err)
+		}
+		udta := findUdta(mp4f.Moov)
+		if udta == nil {
+			t.Fatal("missing udta")
+		}
+		for _, child := range udta.Children {
+			if _, ok := child.(*mp4.ChplBox); ok {
+				t.Fatal("unexpected chpl box when chapters > 255")
+			}
+		}
+		var text *mp4.TrakBox
+		for _, trak := range mp4f.Moov.Traks {
+			if trak.Mdia != nil && trak.Mdia.Hdlr != nil && trak.Mdia.Hdlr.HandlerType == "text" {
+				text = trak
+			}
+		}
+		if text == nil {
+			t.Fatal("missing text track")
+		}
+		if got := text.Mdia.Minf.Stbl.Stsz.GetNrSamples(); got != 300 {
+			t.Fatalf("text samples = %d, want 300", got)
+		}
+		data, err := mp4f.ReadSampleData(text, 300, 300, f, nil)
+		if err != nil {
+			t.Fatalf("ReadSampleData(300): %v", err)
+		}
+		if !bytes.Contains(data, []byte("Section 300")) {
+			t.Fatalf("last chapter missing Section 300: %q", data)
+		}
+	})
+
+	t.Run("long_title_truncates_utf8_in_chpl", func(t *testing.T) {
+		p1 := filepath.Join(dir, "longtitle.m4b")
+		longTitle := "Intro " + strings.Repeat("😀", 65) // 6 + 260 = 266 bytes
+		writeSynthPart(t, p1, synthPart{
+			samples:      80,
+			sampleSize:   16,
+			sampleDelta:  1024,
+			sampleValue:  0x44,
+			chapterTitle: []string{longTitle, "Chapter 2"},
+			chapterDelta: 900,
+		})
+		out := filepath.Join(dir, "outlongtitle.m4b")
+		if _, err := M4B([]string{p1}, Metadata{ASIN: "B000LONGCH", Title: "Long Chapter"}, out); err != nil {
+			t.Fatalf("M4B: %v", err)
+		}
+		f, err := os.Open(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		mp4f, err := mp4.DecodeFile(f)
+		if err != nil {
+			t.Fatalf("DecodeFile: %v", err)
+		}
+		udta := findUdta(mp4f.Moov)
+		var chpl *mp4.ChplBox
+		for _, child := range udta.Children {
+			if c, ok := child.(*mp4.ChplBox); ok {
+				chpl = c
+			}
+		}
+		if chpl == nil || len(chpl.Chapters) != 2 {
+			t.Fatalf("expected 2 chpl chapters, got %+v", chpl)
+		}
+		got := chpl.Chapters[0].Title
+		if len(got) > 255 || !utf8.ValidString(got) || len(got) == 0 {
+			t.Fatalf("invalid truncated chpl title: len=%d validUTF8=%v title=%q", len(got), utf8.ValidString(got), got)
+		}
+	})
+}
+
+func TestM4BCorruptChaptersFallbackToAPI(t *testing.T) {
+	dir := t.TempDir()
+
+	t.Run("short_wrapped_mdhd_uses_api_chapters", func(t *testing.T) {
+		p1 := filepath.Join(dir, "wrapped_mdhd.m4b")
+		// 1000 samples * 1024 / 44100 ~= 23.22s, while chapterDelta=10 gives 20ms (<50%).
+		writeSynthPart(t, p1, synthPart{
+			samples:      1000,
+			sampleSize:   16,
+			sampleDelta:  1024,
+			sampleValue:  0x12,
+			chapterTitle: []string{"Intro", "Lost Half"},
+			chapterDelta: 10,
+		})
+		out := filepath.Join(dir, "api_recovered.m4b")
+		res, err := M4B([]string{p1}, Metadata{
+			ASIN:  "B000WRAP",
+			Title: "Wrapped Chapter Dur",
+			Chapters: []Chapter{
+				{Start: 0, Title: "API One"},
+				{Start: 8, Title: "API Two"},
+				{Start: 16, Title: "API Three"},
+			},
+		}, out)
+		if err != nil {
+			t.Fatalf("M4B: %v", err)
+		}
+		if res.Chapters != 3 {
+			t.Fatalf("res.Chapters = %d, want 3", res.Chapters)
+		}
+		f, err := os.Open(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		mp4f, err := mp4.DecodeFile(f)
+		if err != nil {
+			t.Fatalf("DecodeFile: %v", err)
+		}
+		var text *mp4.TrakBox
+		for _, trak := range mp4f.Moov.Traks {
+			if trak.Mdia != nil && trak.Mdia.Hdlr != nil && trak.Mdia.Hdlr.HandlerType == "text" {
+				text = trak
+			}
+		}
+		if text == nil {
+			t.Fatal("missing text track")
+		}
+		data, err := mp4f.ReadSampleData(text, 1, 3, f, nil)
+		if err != nil {
+			t.Fatalf("ReadSampleData: %v", err)
+		}
+		if !bytes.Contains(data, []byte("API One")) || !bytes.Contains(data, []byte("API Three")) {
+			t.Fatalf("expected API chapters in text track, got %q", data)
+		}
+	})
+
+	t.Run("invalid_utf8_chapter_bytes_replaced", func(t *testing.T) {
+		p1 := filepath.Join(dir, "garbage_ch.m4b")
+		writeSynthPart(t, p1, synthPart{
+			samples:      80,
+			sampleSize:   16,
+			sampleDelta:  1024,
+			sampleValue:  0x21,
+			chapterTitle: []string{"AAAA", "BBBB"},
+			chapterDelta: 900,
+		})
+		// Replace first chapter's 4 bytes ("AAAA") in mdat with invalid UTF-8 + control bytes.
+		raw, err := os.ReadFile(p1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		idx := bytes.Index(raw, []byte{0x00, 0x04, 'A', 'A', 'A', 'A'})
+		if idx < 0 {
+			t.Fatal("could not find chapter sample marker")
+		}
+		copy(raw[idx+2:idx+6], []byte{0xff, 0xfe, 0x01, 0x02})
+		if err := os.WriteFile(p1, raw, 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		// With API chapters: prefers API chapters.
+		outAPI := filepath.Join(dir, "garbage_api.m4b")
+		if _, err := M4B([]string{p1}, Metadata{
+			ASIN:     "B000GARB",
+			Title:    "Garbage Fixed",
+			Chapters: []Chapter{{Start: 0, Title: "Clean Chapter 1"}},
+		}, outAPI); err != nil {
+			t.Fatalf("M4B with API chapters: %v", err)
+		}
+		f, err := os.Open(outAPI)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mp4f, err := mp4.DecodeFile(f)
+		f.Close()
+		if err != nil {
+			t.Fatalf("DecodeFile(api): %v", err)
+		}
+		chpl := findChpl(mp4f.Moov)
+		if chpl == nil || len(chpl.Chapters) != 1 || chpl.Chapters[0].Title != "Clean Chapter 1" {
+			t.Fatalf("expected API chapter fallback, got %+v", chpl)
+		}
+
+		// Without API chapters: sanitizes bad sample instead of emitting garbage bytes.
+		outOffline := filepath.Join(dir, "garbage_offline.m4b")
+		if _, err := M4B([]string{p1}, Metadata{ASIN: "B000GARB2", Title: "Offline Fallback"}, outOffline); err != nil {
+			t.Fatalf("M4B offline fallback: %v", err)
+		}
+		f2, err := os.Open(outOffline)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f2.Close()
+		mp4f2, err := mp4.DecodeFile(f2)
+		if err != nil {
+			t.Fatalf("DecodeFile(offline): %v", err)
+		}
+		chpl2 := findChpl(mp4f2.Moov)
+		if chpl2 == nil || len(chpl2.Chapters) != 2 || chpl2.Chapters[0].Title != "Chapter 1" || chpl2.Chapters[1].Title != "BBBB" {
+			t.Fatalf("unexpected sanitized offline chapters: %+v", chpl2)
+		}
+	})
+}
+
+func TestM4BMultiChunkAudioAndSanitizedStsd(t *testing.T) {
+	dir := t.TempDir()
+	p1 := filepath.Join(dir, "chunk1.m4b")
+	p2 := filepath.Join(dir, "chunk2.m4b")
+	writeSynthPart(t, p1, synthPart{
+		samples:        1500,
+		sampleSize:     16,
+		sampleDelta:    1024,
+		sampleValue:    0x11,
+		chapterTitle:   []string{"One"},
+		chapterDelta:   34829,
+		injectFreeInSE: true,
+	})
+	writeSynthPart(t, p2, synthPart{
+		samples:      1000,
+		sampleSize:   24,
+		sampleDelta:  1024,
+		sampleValue:  0x22,
+		chapterTitle: []string{"Two"},
+		chapterDelta: 23219,
+	})
+
+	out := filepath.Join(dir, "chunked.m4b")
+	if _, err := M4B([]string{p1, p2}, Metadata{ASIN: "B000CHUNK", Title: "Chunked"}, out); err != nil {
+		t.Fatalf("M4B: %v", err)
+	}
+
+	f, err := os.Open(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	mp4f, err := mp4.DecodeFile(f)
+	if err != nil {
+		t.Fatalf("DecodeFile: %v", err)
+	}
+	var audio *mp4.TrakBox
+	for _, trak := range mp4f.Moov.Traks {
+		if trak.Mdia != nil && trak.Mdia.Hdlr != nil && trak.Mdia.Hdlr.HandlerType == "soun" {
+			audio = trak
+		}
+	}
+	if audio == nil {
+		t.Fatal("missing audio track")
+	}
+	stbl := audio.Mdia.Minf.Stbl
+	if stbl.Co64 == nil || len(stbl.Co64.ChunkOffset) != 3 {
+		t.Fatalf("co64 chunks = %v, want 3 chunks", stbl.Co64)
+	}
+	if len(stbl.Stsc.Entries) != 2 ||
+		stbl.Stsc.Entries[0].FirstChunk != 1 || stbl.Stsc.Entries[0].SamplesPerChunk != audioChunkSamples ||
+		stbl.Stsc.Entries[1].FirstChunk != 3 || stbl.Stsc.Entries[1].SamplesPerChunk != 452 {
+		t.Fatalf("unexpected stsc entries: %+v", stbl.Stsc.Entries)
+	}
+	for _, c := range stbl.Stsd.Children {
+		if ase, ok := c.(*mp4.AudioSampleEntryBox); ok {
+			if ase.Sinf != nil {
+				t.Fatal("expected nil Sinf after sanitizeAudioStsd")
+			}
+			for _, sc := range ase.Children {
+				if typ := sc.Type(); typ == "free" || typ == "adrm" || typ == "aabd" || typ == "sinf" {
+					t.Fatalf("unexpected leftover %q box inside mp4a", typ)
+				}
+			}
+		}
+	}
+
+	got, err := mp4f.ReadSampleData(audio, 1, 2500, f, nil)
+	if err != nil {
+		t.Fatalf("ReadSampleData: %v", err)
+	}
+	want := append(bytes.Repeat([]byte{0x11}, 1500*16), bytes.Repeat([]byte{0x22}, 1000*24)...)
+	if !bytes.Equal(got, want) {
+		t.Fatalf("multi-chunk audio sample bytes mismatch (got %d bytes, want %d)", len(got), len(want))
+	}
+}
+
+func findChpl(moov *mp4.MoovBox) *mp4.ChplBox {
+	udta := findUdta(moov)
+	if udta == nil {
+		return nil
+	}
+	for _, child := range udta.Children {
+		if c, ok := child.(*mp4.ChplBox); ok {
+			return c
+		}
+	}
+	return nil
 }

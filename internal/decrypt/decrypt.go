@@ -76,8 +76,12 @@ func File(inPath, outPath string, mode Mode, activationBytes, key, iv []byte) (*
 	if ftypBox == nil || moovBox == nil {
 		return nil, fmt.Errorf("decrypt: not an MP4 (ftyp=%v moov=%v)", ftypBox != nil, moovBox != nil)
 	}
-	if ftypBox.Size < 12 {
+	if ftypBox.Size < ftypBox.Header+4 {
 		return nil, fmt.Errorf("decrypt: truncated ftyp box")
+	}
+	ftypData, err := mp4.ReadBox(inFile, *ftypBox, 64<<10)
+	if err != nil {
+		return nil, err
 	}
 
 	const maxMoovSize = 128 << 20
@@ -162,7 +166,8 @@ func File(inPath, outPath string, mode Mode, activationBytes, key, iv []byte) (*
 
 	targetType := targetAudioType(entry, moovData)
 	brand := "M4B "
-	patches := []bytePatch{{off: ftypBox.Offset + 8, data: []byte(brand)}}
+	patches := []bytePatch{{off: ftypBox.Offset + ftypBox.Header, data: []byte(brand)}}
+	patches = append(patches, ftypBrandPatches(ftypBox, ftypData)...)
 	if entry.Type != targetType {
 		patches = append(patches, bytePatch{off: moovBox.Offset + entry.Offset + 4, data: []byte(targetType)})
 	}
@@ -222,6 +227,35 @@ func targetAudioType(entry *mp4.Box, moovData []byte) string {
 		return "ac-4"
 	}
 	return "mp4a"
+}
+
+func ftypBrandPatches(ftypBox *mp4.TopLevelBox, ftypData []byte) []bytePatch {
+	hasM4B, hasM4A := false, false
+	for off := ftypBox.Header + 8; off+4 <= ftypBox.Size; off += 4 {
+		switch string(ftypData[off : off+4]) {
+		case "M4B ":
+			hasM4B = true
+		case "M4A ":
+			hasM4A = true
+		}
+	}
+	var patches []bytePatch
+	for off := ftypBox.Header + 8; off+4 <= ftypBox.Size; off += 4 {
+		b := string(ftypData[off : off+4])
+		if b != "aaxc" && b != "aax " && b != "aax\x00" {
+			continue
+		}
+		rep := "isom"
+		if !hasM4B {
+			rep = "M4B "
+			hasM4B = true
+		} else if !hasM4A {
+			rep = "M4A "
+			hasM4A = true
+		}
+		patches = append(patches, bytePatch{off: ftypBox.Offset + off, data: []byte(rep)})
+	}
+	return patches
 }
 
 func isFourCC(b []byte) bool {
