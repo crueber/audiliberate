@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Updated Go dependencies (`github.com/Eyevinn/mp4ff` `v0.65.0`, `modernc.org/sqlite` `v1.64.0`, `github.com/ebitengine/purego` `v0.11.3`), frontend dev dependencies (`vite` `^8.4.2`, `typescript` `^7.0.2`), and GitHub Actions workflow actions to Node 24 releases.
+
 ### Added
 - AI-Instructions Tiers 1–3 baseline: repository governance docs (`CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, `NOTICE`, `CHANGELOG.md`), architecture and operations guides (`docs/ARCHITECTURE.md`, `docs/OPERATIONS.md`), ADRs (`docs/DECISIONS/0001-architecture-and-auth.md`, `docs/DECISIONS/0002-brand.md`), `.editorconfig`, `.gitattributes`, `.env.example`, and GitHub issue/PR/Dependabot/CODEOWNERS templates.
 - `Makefile` targets and repository/product verification gates (`make check`, `fmt-check`, `lint`, `test`, `repo-check`, `product-check`).

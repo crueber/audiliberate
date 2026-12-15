@@ -6,15 +6,15 @@ recorded in `go.sum` and `desktop/go.sum`.
 
 ## Go Core & Desktop Modules
 
-- **`github.com/Eyevinn/mp4ff`** (`v0.63.0`) — MIT License
+- **`github.com/Eyevinn/mp4ff`** (`v0.65.0`) — MIT License
   ISO BMFF / MP4 box parser and writer used for multipart M4B merging, chapter
   tracks, iTunes metadata tags, and cover art embedding (`go.mod`).
-- **`modernc.org/sqlite`** (`v1.62.0`) — BSD-3-Clause License
+- **`modernc.org/sqlite`** (`v1.64.0`) — BSD-3-Clause License
   Pure-Go SQLite database driver backing local auth, library catalog, part, and
   pipeline state (`go.mod`).
 - **`github.com/wailsapp/wails/v3`** (`v3.1.0`) — MIT License
   Native desktop window and embedded OS webview framework (`desktop/go.mod`).
-- **`github.com/ebitengine/purego`** (`v0.11.1`) — Apache License 2.0
+- **`github.com/ebitengine/purego`** (`v0.11.3`) — Apache License 2.0
   Pure-Go C-library bindings used by the Wails v3 shell and native sign-in
   webview integration without CGo (`desktop/go.mod`).
 
