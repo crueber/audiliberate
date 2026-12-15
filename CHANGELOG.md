@@ -1,0 +1,44 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+- AI-Instructions Tiers 1–3 baseline: repository governance docs (`CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, `NOTICE`, `CHANGELOG.md`), architecture and operations guides (`docs/ARCHITECTURE.md`, `docs/OPERATIONS.md`), ADRs (`docs/DECISIONS/0001-architecture-and-auth.md`, `docs/DECISIONS/0002-brand.md`), `.editorconfig`, `.gitattributes`, `.env.example`, and GitHub issue/PR/Dependabot/CODEOWNERS templates.
+- `Makefile` targets and repository/product verification gates (`make check`, `fmt-check`, `lint`, `test`, `repo-check`, `product-check`).
+- SHA-pinned GitHub Actions workflows and nightly verification CI (`test-slow`, `bench`).
+- SEO metadata, favicons, custom `404.html`, and compressed social preview assets for the GitHub Pages site.
+
+## [1.0.1] - 2026-12-15
+
+### Added
+- "The first launch" ad-hoc macOS Gatekeeper notice and `@crueber` GitHub Sponsors callout in `README.md` and the GitHub Pages site.
+
+### Fixed
+- Authenticated Forgejo AppImage `type2-runtime` fetch to avoid anonymous GitHub API rate limits during release builds.
+
+## [1.0.0] - 2026-12-15
+
+### Added
+- Pure-Go desktop application (`desktop/`, Wails v3.1.0 `purego`) and headless CLI (`cmd/audiliberate`) with zero runtime FFmpeg, Python, or `audible-cli` dependencies.
+- Streaming `Adrm` (AAX/AAXC) AES-128-CBC decryption and multi-codec M4B / unencrypted `Mpeg` passthrough (`internal/decrypt`, `internal/merge`).
+- Audible `chapter_info` API chapter synthesis for books lacking usable embedded chapter atoms.
+- Companion PDF download, staging, and verified move alongside `.m4b` audiobooks.
+- **All Books** toggle, automatic sync, and multi-page library pagination fixes.
+- Isolated ephemeral native sign-in WebView (`desktop/authwindow*.go`) on macOS (`WKWebView`) and Linux (`WebKit2GTK 4.1`) with strict HTTPS trusted-host navigation guards.
+- Pure-Go cross-platform release packaging: universal macOS `.dmg`, Linux `.AppImage` and `.deb`, Windows NSIS installer and `.zip`, plus 6-target CLI archives and `SHA256SUMS`.
+- Neon Glass Prism visual identity and GitHub Pages landing site (`docs/`).
+
+## [0.1.0] - 2026-11-16
+
+### Added
+- Initial headless CLI (`cmd/audiliberate`), PKCE login helper (`cmd/audiblelogin`), pure-Go Audible client, SQLite state store, and AAX/AAXC/multipart merge pipeline foundation.
+
+[Unreleased]: https://github.com/crueber/audiliberate/compare/v1.0.1...HEAD
+[1.0.1]: https://github.com/crueber/audiliberate/compare/v1.0.0...v1.0.1
+[1.0.0]: https://github.com/crueber/audiliberate/compare/v0.1.0...v1.0.0
+[0.1.0]: https://github.com/crueber/audiliberate/releases/tag/v0.1.0

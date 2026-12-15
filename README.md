@@ -32,7 +32,7 @@
 ## How it works
 
 1. **Download & open** Audiliberate (macOS Universal `.dmg`, Linux `.AppImage`, or Windows installer).
-2. **Sign in once** from the welcome screen — your browser opens Amazon's PKCE login and stores device credentials locally in SQLite (`0600`). *(Have an existing `audible.json`? Use **Settings → Import audible.json**.)*
+2. **Sign in once** from the welcome screen — an isolated in-app Amazon sign-in window completes Audible's PKCE login and stores device credentials locally in SQLite (`0600`). *(Have an existing `audible.json`? Use **Settings → Import audible.json**.)*
 3. **Click books to select**, then step across the toolbar:
    - **1. Download** — pulls encrypted AAXC/AAX sources, voucher keys, and cover art into staging with live MB progress.
    - **2. Convert** — decrypts & muxes into one tagged, chaptered `.m4b` per book (supports 64-bit duration boxes for 27+ hour epics).
@@ -99,9 +99,9 @@ go vet ./...
 go test -race -count=1 ./...
 go build ./...
 
-# Desktop tests & pure-Go run/package (CGO_ENABLED=0)
+# Desktop tests & pure-Go run/package (CGO_ENABLED=0; omit -race when CGo is disabled, or run `make test`)
 cd desktop
-CGO_ENABLED=0 go test -tags purego -race -count=1 ./...
+CGO_ENABLED=0 go test -tags purego -count=1 ./...
 WAILS_EXP_USE_WAKE=1 wails3 build macos   # -> bin/audiliberate.signed.dmg (works on Linux & macOS)
 WAILS_EXP_USE_WAKE=1 wails3 build linux   # -> bin/audiliberate.AppImage (on Linux)
 
@@ -117,10 +117,13 @@ WAILS_EXP_USE_WAKE=1 wails3 build linux   # -> bin/audiliberate.AppImage (on Lin
 
 ### More documentation
 
+- **[Architecture Overview](docs/ARCHITECTURE.md)** & **[ADR 0001: Architecture & Auth](docs/DECISIONS/0001-architecture-and-auth.md)** — package boundaries, data flow, and auth/interface decisions.
+- **[Operations & Troubleshooting Guide](docs/OPERATIONS.md)** — SQLite schema/locations, staging recovery, and log diagnostics.
 - **[Full Developer & Headless CLI Guide](docs/DEVELOPMENT.md)** — all CLI commands, server/headless setup, smoke tests, and protocol probes.
 - **[Packaging & Release Guide](docs/PACKAGING.md)** — Forgejo/GitHub CI, pure-Go DMG & AppImage details, Gatekeeper/notarization, and WebView2.
 - **[Desktop Shell README](desktop/README.md)** — Wails layout, defaults, and frontend structure.
 - **[Headless CLI Scheduler](docs/SCHEDULER.md)** & **[Architecture Plan](PLAN.md)**.
+- **[Contributing](CONTRIBUTING.md)** · **[Security Policy](SECURITY.md)** · **[Changelog](CHANGELOG.md)**.
 
 ---
 

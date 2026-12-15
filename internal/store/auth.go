@@ -72,19 +72,19 @@ func (s *Store) SaveAuth(af *audible.AuthFile, marketplace string) error {
 // LoadAuth returns the stored auth record and marketplace.
 func (s *Store) LoadAuth() (audible.AuthFile, string, error) {
 	var (
-		af          audible.AuthFile
-		marketplace string
-		locale      sql.NullString
-		adp         sql.NullString
-		key         sql.NullString
-		access      sql.NullString
-		refresh     sql.NullString
-		expires     sql.NullFloat64
-		cookies     sql.NullString
-		storeCookie sql.NullString
-		deviceName  sql.NullString
-		serial      sql.NullString
-		deviceType  sql.NullString
+		af           audible.AuthFile
+		marketplace  string
+		locale       sql.NullString
+		adp          sql.NullString
+		key          sql.NullString
+		access       sql.NullString
+		refresh      sql.NullString
+		expires      sql.NullFloat64
+		cookies      sql.NullString
+		storeCookie  sql.NullString
+		deviceName   sql.NullString
+		serial       sql.NullString
+		deviceType   sql.NullString
 		customerID   sql.NullString
 		customer     sql.NullString
 		activation   sql.NullString

@@ -3,23 +3,35 @@
 <head>
   <meta charset="UTF-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
-  <title>Audiliberate — Your Audible library, liberated to lossless M4B</title>
-  <meta name="description" content="Native desktop app and Go CLI that turns your Audible library into tagged, chaptered, 100% lossless M4B audiobooks organized by Author/Book — with zero FFmpeg or Python."/>
-  <link rel="icon" type="image/png" href="assets/icon.png"/>
+  <title>Audiliberate — Lossless Audible to M4B App &amp; CLI</title>
+  <meta name="description" content="Download, decrypt without re-encoding, and organize your Audible library into lossless Author/Book M4Bs. Pure Go + Wails v3 for macOS, Linux, and Windows."/>
+  <link rel="canonical" href="https://crueber.github.io/audiliberate/"/>
+  <link rel="icon" href="favicon.ico" sizes="32x32"/>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg"/>
+  <link rel="apple-touch-icon" href="apple-touch-icon.png"/>
+  <link rel="manifest" href="site.webmanifest"/>
+  <meta name="theme-color" content="#080a10"/>
   <meta property="og:type" content="website"/>
-  <meta property="og:title" content="Audiliberate — Lossless Audible to M4B Desktop App &amp; CLI"/>
-  <meta property="og:description" content="Download, convert without re-encoding, and organize your Audible library into Author/Book M4Bs. Pure Go + Wails v3 for macOS, Linux, and Windows."/>
+  <meta property="og:site_name" content="Audiliberate"/>
+  <meta property="og:url" content="https://crueber.github.io/audiliberate/"/>
+  <meta property="og:title" content="Audiliberate — Lossless Audible to M4B App &amp; CLI"/>
+  <meta property="og:description" content="Download, decrypt without re-encoding, and organize your Audible library into lossless Author/Book M4Bs. Pure Go + Wails v3 for macOS, Linux, and Windows."/>
   <meta property="og:image" content="https://crueber.github.io/audiliberate/assets/social-preview.png"/>
+  <meta property="og:image:width" content="1280"/>
+  <meta property="og:image:height" content="640"/>
+  <meta property="og:image:alt" content="Audiliberate desktop app showing Recent 20 books and lossless M4B workflow"/>
   <meta name="twitter:card" content="summary_large_image"/>
-  <meta name="twitter:title" content="Audiliberate — Lossless Audible to M4B"/>
+  <meta name="twitter:title" content="Audiliberate — Lossless Audible to M4B App &amp; CLI"/>
+  <meta name="twitter:description" content="Download, decrypt without re-encoding, and organize your Audible library into lossless Author/Book M4Bs. Pure Go + Wails v3 for macOS, Linux, and Windows."/>
   <meta name="twitter:image" content="https://crueber.github.io/audiliberate/assets/social-preview.png"/>
+  <meta name="twitter:image:alt" content="Audiliberate desktop app showing Recent 20 books and lossless M4B workflow"/>
   <link rel="stylesheet" href="site.css"/>
 </head>
 <body>
   <header class="nav">
     <div class="container nav-inner">
       <a class="nav-brand" href="#top">
-        <img src="assets/icon.png" alt="Audiliberate icon"/>
+        <img src="assets/icon.png" width="30" height="30" alt="Audiliberate icon"/>
         <span>Audiliberate</span>
       </a>
       <nav class="nav-links">
@@ -53,7 +65,7 @@
         </div>
 
         <figure class="hero-shot" style="margin:0 auto;">
-          <img id="hero-img" src="assets/screenshot-library.png" alt="Audiliberate desktop app showing Recent 20 books selected for Download, Convert, and Move into Author/Book"/>
+          <img id="hero-img" src="assets/screenshot-library.png" width="1280" height="820" fetchpriority="high" alt="Audiliberate desktop app showing Recent 20 books selected for Download, Convert, and Move into Author/Book"/>
         </figure>
       </div>
     </section>
@@ -103,7 +115,7 @@
           </div>
         </div>
         <div class="shot-card">
-          <img src="assets/screenshot-settings.png" alt="Audiliberate Settings view with naming preview, staging directory, and marketplace selection"/>
+          <img src="assets/screenshot-settings.png" width="1280" height="820" loading="lazy" alt="Audiliberate Settings view with naming preview, staging directory, and marketplace selection"/>
         </div>
       </div>
     </section>
@@ -155,8 +167,9 @@
           <p style="color:var(--muted); margin:0 0 16px;">Zero CGo is required for the CLI or pure-Go Wails v3.1.0 (`purego`) desktop builds. Both macOS Universal DMGs and Linux AppImages cross-build purely in Go on Linux.</p>
           <div style="display:flex; gap:10px; flex-wrap:wrap;">
             <a class="btn" href="https://github.com/crueber/audiliberate/blob/main/docs/DEVELOPMENT.md" target="_blank" rel="noopener">CLI &amp; Dev Guide</a>
+            <a class="btn" href="https://github.com/crueber/audiliberate/blob/main/docs/ARCHITECTURE.md" target="_blank" rel="noopener">Architecture</a>
+            <a class="btn" href="https://github.com/crueber/audiliberate/blob/main/docs/OPERATIONS.md" target="_blank" rel="noopener">Operations</a>
             <a class="btn" href="https://github.com/crueber/audiliberate/blob/main/docs/PACKAGING.md" target="_blank" rel="noopener">Packaging Docs</a>
-            <a class="btn" href="https://github.com/crueber/audiliberate/blob/main/PLAN.md" target="_blank" rel="noopener">Architecture Plan</a>
           </div>
         </div>
         <div class="card">
@@ -164,7 +177,7 @@
           <pre class="code-block">go vet ./... &amp;&amp; go test -race -count=1 ./...
 
 cd desktop
-CGO_ENABLED=0 go test -tags purego -race -count=1 ./...
+CGO_ENABLED=0 go test -tags purego -count=1 ./...
 WAILS_EXP_USE_WAKE=1 wails3 build macos   # -&gt; .dmg
 WAILS_EXP_USE_WAKE=1 wails3 build linux   # -&gt; .AppImage</pre>
         </div>
@@ -223,11 +236,13 @@ WAILS_EXP_USE_WAKE=1 wails3 build linux   # -&gt; .AppImage</pre>
     <div class="container foot-inner">
       <span>Audiliberate — Free &amp; Open Source (MIT License) · Pure Go + Wails v3</span>
       <div class="foot-links">
+        <a href="https://github.com/crueber/audiliberate/releases/latest" target="_blank" rel="noopener">Download Latest Release</a>
         <a href="https://github.com/crueber/audiliberate" target="_blank" rel="noopener">GitHub</a>
         <a href="https://github.com/crueber/audiliberate/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a>
         <a href="#faq">FAQ</a>
-        <a href="https://github.com/crueber/audiliberate/releases" target="_blank" rel="noopener">Releases</a>
         <a href="https://github.com/crueber/audiliberate/blob/main/docs/DEVELOPMENT.md" target="_blank" rel="noopener">Developer Guide</a>
+        <a href="https://github.com/crueber/audiliberate/blob/main/docs/ARCHITECTURE.md" target="_blank" rel="noopener">Architecture</a>
+        <a href="https://github.com/crueber/audiliberate/blob/main/docs/OPERATIONS.md" target="_blank" rel="noopener">Operations</a>
         <a href="https://github.com/crueber/audiliberate/blob/main/docs/PACKAGING.md" target="_blank" rel="noopener">Packaging</a>
       </div>
     </div>

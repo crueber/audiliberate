@@ -22,24 +22,24 @@ import (
 
 // AppState is the UI's top-level state.
 type AppState struct {
-	DBPath      string   `json:"dbPath"`
-	AuthOK      bool     `json:"authOk"`
-	AuthName    string   `json:"authName"`
-	Marketplace string   `json:"marketplace"`
-	LibraryDir  string   `json:"libraryDir"`
-	WorkDir     string   `json:"workDir"`
-	Prefer      string   `json:"prefer"`
-	Naming      string   `json:"naming"`
-	KeepSource  bool     `json:"keepSource"`
-	RecentLimit int      `json:"recentLimit"`
-	Running     bool     `json:"running"`
-	ActiveStage string   `json:"activeStage"`
-	BookCount    int      `json:"bookCount"`
-	LastSync     string   `json:"lastSync"`
-	FullSynced   bool     `json:"fullSynced"`
-	LastFullSync string   `json:"lastFullSync,omitempty"`
-	Logs         []string `json:"logs"`
-	LastError   string   `json:"lastError"`
+	DBPath              string   `json:"dbPath"`
+	AuthOK              bool     `json:"authOk"`
+	AuthName            string   `json:"authName"`
+	Marketplace         string   `json:"marketplace"`
+	LibraryDir          string   `json:"libraryDir"`
+	WorkDir             string   `json:"workDir"`
+	Prefer              string   `json:"prefer"`
+	Naming              string   `json:"naming"`
+	KeepSource          bool     `json:"keepSource"`
+	RecentLimit         int      `json:"recentLimit"`
+	Running             bool     `json:"running"`
+	ActiveStage         string   `json:"activeStage"`
+	BookCount           int      `json:"bookCount"`
+	LastSync            string   `json:"lastSync"`
+	FullSynced          bool     `json:"fullSynced"`
+	LastFullSync        string   `json:"lastFullSync,omitempty"`
+	Logs                []string `json:"logs"`
+	LastError           string   `json:"lastError"`
 	FirstRun            bool     `json:"firstRun"`
 	InAppLoginSupported bool     `json:"inAppLoginSupported"`
 	Notice              string   `json:"notice"`
@@ -150,18 +150,18 @@ func (s *AppService) State() AppState {
 		recentLimit = defaultRecentLimit
 	}
 	st := AppState{
-		DBPath:      s.cfg.DBPath,
-		AuthOK:      s.auth != nil,
-		Marketplace: s.cfg.Marketplace,
-		LibraryDir:  s.cfg.LibraryDir,
-		WorkDir:     s.cfg.WorkDir,
-		Prefer:      s.cfg.Prefer,
-		Naming:      s.cfg.Naming,
-		KeepSource:  s.cfg.KeepSource,
-		RecentLimit: recentLimit,
-		Running:     s.running,
-		ActiveStage: s.activeStage,
-		LastError:   s.lastErr,
+		DBPath:              s.cfg.DBPath,
+		AuthOK:              s.auth != nil,
+		Marketplace:         s.cfg.Marketplace,
+		LibraryDir:          s.cfg.LibraryDir,
+		WorkDir:             s.cfg.WorkDir,
+		Prefer:              s.cfg.Prefer,
+		Naming:              s.cfg.Naming,
+		KeepSource:          s.cfg.KeepSource,
+		RecentLimit:         recentLimit,
+		Running:             s.running,
+		ActiveStage:         s.activeStage,
+		LastError:           s.lastErr,
 		FirstRun:            firstRunRequired(s.db != nil, s.auth != nil),
 		InAppLoginSupported: authWindowSupported(),
 		Notice:              strings.Join(s.notices, " "),

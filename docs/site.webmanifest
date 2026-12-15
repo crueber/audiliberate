@@ -1,0 +1,17 @@
+{
+  "name": "Audiliberate",
+  "short_name": "Audiliberate",
+  "description": "Pure-Go desktop app and CLI that turns your Audible library into tagged, chaptered, lossless M4B audiobooks.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#080a10",
+  "theme_color": "#080a10",
+  "icons": [
+    {
+      "src": "assets/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

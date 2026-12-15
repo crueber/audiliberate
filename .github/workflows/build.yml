@@ -23,25 +23,31 @@ jobs:
   test:
     name: Go tests
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: ${{ env.GO_VERSION }}
           cache: true
           cache-dependency-path: |
             go.sum
             desktop/go.sum
-      - name: Test and build
+      - name: Format, vet, test, build, and repo checks
         run: |
-          go test ./...
+          make fmt-check
+          go vet ./...
+          go test -count=1 ./...
           go build ./...
+          make repo-check
+          make product-check
 
   cli:
     name: CLI ${{ matrix.goos }}/${{ matrix.goarch }}
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -59,10 +65,10 @@ jobs:
           - goos: darwin
             goarch: arm64
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: ${{ env.GO_VERSION }}
           cache: true
@@ -105,7 +111,7 @@ jobs:
           else
             tar -C dist/cli/stage -czf "dist/cli/${NAME}.tar.gz" "${NAME}"
           fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: cli-${{ matrix.goos }}-${{ matrix.goarch }}
           path: |
@@ -117,18 +123,19 @@ jobs:
   desktop-linux:
     name: Desktop Linux (GTK3)
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: ${{ env.GO_VERSION }}
           cache: true
           cache-dependency-path: |
             go.sum
             desktop/go.sum
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
@@ -181,7 +188,7 @@ jobs:
           set -euo pipefail
           scripts/packaging/build-desktop.sh
           rm -f dist/desktop/SHA256SUMS
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: desktop-linux
           path: dist/desktop/*
@@ -191,21 +198,22 @@ jobs:
   desktop-windows:
     name: Desktop Windows
     runs-on: windows-latest
+    timeout-minutes: 30
     env:
       # Secrets are not available in step-level `if`; resolve the switch once.
       HAS_WINDOWS_CERT: ${{ secrets.WINDOWS_CERTIFICATE != '' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: ${{ env.GO_VERSION }}
           cache: true
           cache-dependency-path: |
             go.sum
             desktop/go.sum
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
@@ -305,7 +313,7 @@ jobs:
           & $signtool.FullName sign /fd SHA256 /f $pfx /p $env:WINDOWS_CERTIFICATE_PASSWORD `
             /tr http://timestamp.digicert.com /td SHA256 $installer.FullName
           if ($LASTEXITCODE -ne 0) { throw "signtool failed for installer" }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: desktop-windows
           path: dist/windows/*
@@ -315,22 +323,23 @@ jobs:
   desktop-macos:
     name: Desktop macOS
     runs-on: macos-15
+    timeout-minutes: 30
     env:
       # Secrets are not available in step-level `if`; resolve the switches once.
       HAS_MACOS_CERT: ${{ secrets.MACOS_CERTIFICATE != '' && secrets.MACOS_CERTIFICATE_PASSWORD != '' && secrets.MACOS_SIGNING_IDENTITY != '' }}
       HAS_NOTARIZATION: ${{ secrets.MACOS_CERTIFICATE != '' && secrets.APPLE_ID != '' && secrets.APPLE_APP_PASSWORD != '' && secrets.APPLE_TEAM_ID != '' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: ${{ env.GO_VERSION }}
           cache: true
           cache-dependency-path: |
             go.sum
             desktop/go.sum
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
@@ -418,7 +427,7 @@ jobs:
           xcrun stapler staple desktop/bin/audiliberate.app
           rm -f "dist/macos/${NAME}.zip"
           ditto -c -k --sequesterRsrc --keepParent desktop/bin/audiliberate.app "dist/macos/${NAME}.zip"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: desktop-macos
           path: dist/macos/*
@@ -435,10 +444,11 @@ jobs:
       - desktop-windows
       - desktop-macos
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: dist
           merge-multiple: true
@@ -449,7 +459,7 @@ jobs:
           find . -maxdepth 1 -type f ! -name SHA256SUMS -print0 |
             sort -z | xargs -0 sha256sum > SHA256SUMS
           cat SHA256SUMS
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           files: dist/*
           generate_release_notes: true

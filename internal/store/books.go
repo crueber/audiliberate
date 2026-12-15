@@ -21,28 +21,28 @@ const (
 
 // Book is one library title or merged multipart parent.
 type Book struct {
-	ASIN              string
-	ParentASIN        string
-	Title             string
-	Subtitle          string
-	Authors           []string
-	Narrators         []string
-	SeriesTitle       string
-	SeriesSequence    string
-	Publisher         string
-	Description       string
-	Copyright         string
-	Genre             string
-	ReleaseDate       string
-	PurchaseDate      string
-	DateAdded         string
-	RuntimeMin        int
-	DeliveryType      string
-	ContentType       string
-	IsAYCE            bool
-	Codecs            []audible.Codec
-	CoverURL          string
-	PDFURL            string
+	ASIN               string
+	ParentASIN         string
+	Title              string
+	Subtitle           string
+	Authors            []string
+	Narrators          []string
+	SeriesTitle        string
+	SeriesSequence     string
+	Publisher          string
+	Description        string
+	Copyright          string
+	Genre              string
+	ReleaseDate        string
+	PurchaseDate       string
+	DateAdded          string
+	RuntimeMin         int
+	DeliveryType       string
+	ContentType        string
+	IsAYCE             bool
+	Codecs             []audible.Codec
+	CoverURL           string
+	PDFURL             string
 	Status             string
 	StagedSourcePath   string
 	StagedVoucherPath  string
@@ -59,10 +59,10 @@ type Book struct {
 	HasCover           bool
 	HasPDF             bool
 	Mode               string
-	Error             string
-	FirstSeenAt       time.Time
-	LastSeenAt        time.Time
-	UpdatedAt         time.Time
+	Error              string
+	FirstSeenAt        time.Time
+	LastSeenAt         time.Time
+	UpdatedAt          time.Time
 }
 
 // Part is one AudioPart of a MultiPartBook.
@@ -360,21 +360,21 @@ type scanner interface {
 
 func scanBook(sc scanner) (Book, error) {
 	var (
-		b                                  Book
-		authors, narrators, codecs         sql.NullString
-		seriesTitle, seriesSeq             sql.NullString
-		publisher, description, copyr      sql.NullString
-		genre, releaseDate, purchase       sql.NullString
-		dateAdded, delivery, ctype         sql.NullString
-		coverURL, pdfURL                             sql.NullString
-		stagedSrc, stagedVoucher                     sql.NullString
-		stagedCover, stagedChapters, stagedPDF       sql.NullString
-		stagedM4B, stagedMode                        sql.NullString
-		outputPath, outputPDF, mode, errText         sql.NullString
-		outputBytes, chapters                        sql.NullInt64
-		duration                                     sql.NullFloat64
-		isAYCE, hasCover, hasPDF                     sql.NullInt64
-		firstSeen, lastSeen, updated                 string
+		b                                      Book
+		authors, narrators, codecs             sql.NullString
+		seriesTitle, seriesSeq                 sql.NullString
+		publisher, description, copyr          sql.NullString
+		genre, releaseDate, purchase           sql.NullString
+		dateAdded, delivery, ctype             sql.NullString
+		coverURL, pdfURL                       sql.NullString
+		stagedSrc, stagedVoucher               sql.NullString
+		stagedCover, stagedChapters, stagedPDF sql.NullString
+		stagedM4B, stagedMode                  sql.NullString
+		outputPath, outputPDF, mode, errText   sql.NullString
+		outputBytes, chapters                  sql.NullInt64
+		duration                               sql.NullFloat64
+		isAYCE, hasCover, hasPDF               sql.NullInt64
+		firstSeen, lastSeen, updated           string
 	)
 	err := sc.Scan(
 		&b.ASIN, &b.ParentASIN, &b.Title, &b.Subtitle, &authors, &narrators,

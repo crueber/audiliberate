@@ -1,0 +1,30 @@
+# Third-Party Notices
+
+Audiliberate incorporates and packages the following third-party open-source
+components. Transitive Go dependencies and their exact resolved versions are
+recorded in `go.sum` and `desktop/go.sum`.
+
+## Go Core & Desktop Modules
+
+- **`github.com/Eyevinn/mp4ff`** (`v0.63.0`) — MIT License
+  ISO BMFF / MP4 box parser and writer used for multipart M4B merging, chapter
+  tracks, iTunes metadata tags, and cover art embedding (`go.mod`).
+- **`modernc.org/sqlite`** (`v1.62.0`) — BSD-3-Clause License
+  Pure-Go SQLite database driver backing local auth, library catalog, part, and
+  pipeline state (`go.mod`).
+- **`github.com/wailsapp/wails/v3`** (`v3.1.0`) — MIT License
+  Native desktop window and embedded OS webview framework (`desktop/go.mod`).
+- **`github.com/ebitengine/purego`** (`v0.11.1`) — Apache License 2.0
+  Pure-Go C-library bindings used by the Wails v3 shell and native sign-in
+  webview integration without CGo (`desktop/go.mod`).
+
+## Frontend Packages
+
+- **`@wailsio/runtime`** (`3.1.0`) — MIT License
+  Frontend runtime bridge for Wails v3 IPC (`desktop/frontend/package.json`).
+
+## Packaging Runtimes
+
+- **`AppImage/type2-runtime`** (continuous release `sha256:617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46`) — MIT License
+  Linux AppImage Type 2 runtime embedded when building `.AppImage` desktop
+  packages.

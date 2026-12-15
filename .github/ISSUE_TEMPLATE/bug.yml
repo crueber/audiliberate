@@ -1,0 +1,69 @@
+name: Bug Report
+description: Report a bug or unexpected behavior in Audiliberate
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! Please remove any personal account info, ASIN-linked auth URLs, OAuth tokens, activation bytes, or local paths containing private details before submitting.
+  - type: dropdown
+    id: os_arch
+    attributes:
+      label: Operating System & Architecture
+      options:
+        - macOS (Universal / Apple Silicon arm64)
+        - macOS (Intel amd64)
+        - Linux (amd64)
+        - Linux (arm64)
+        - Windows (amd64)
+        - Windows (arm64)
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: App or CLI Version
+      description: Output of `audiliberate version` or the release tag from the installer filename.
+      placeholder: "e.g. 1.0.1"
+    validations:
+      required: true
+  - type: dropdown
+    id: install_method
+    attributes:
+      label: Install Method
+      options:
+        - macOS Universal DMG
+        - Linux AppImage
+        - Linux DEB
+        - Windows NSIS Installer
+        - Windows Portable ZIP
+        - Headless CLI Archive
+        - Built from source
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      description: Clear steps to reproduce the issue.
+      placeholder: |
+        1. Launch Audiliberate / run `audiliberate ...`
+        2. Select ...
+        3. Observe error ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected_actual
+    attributes:
+      label: Expected vs. Actual Behavior
+      description: What did you expect to happen, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log Snippet (Redacted)
+      description: |
+        Paste relevant error lines or log output. **Never paste `audiliberate.db`, `audible.json`, `.authcode`, OAuth callback URLs, or pre-signed download tokens.**
+      render: text

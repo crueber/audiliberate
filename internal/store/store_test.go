@@ -93,13 +93,13 @@ func TestListRecentBooksAndStagedTransitions(t *testing.T) {
 	var items []audible.LibraryItem
 	for i := 1; i <= 25; i++ {
 		it := audible.LibraryItem{
-			ASIN:                fmt.Sprintf("B%03d", i),
-			Title:               fmt.Sprintf("Book %02d", i),
-			Authors:             []audible.Name{{Name: "Jane Doe"}},
-			PurchaseDate:        fmt.Sprintf("2026-11-%02dT10:00:00Z", i),
-			ContentDeliveryType: "SinglePartBook",
-			ContentType:         "Product",
-			PublisherName:       "Pub",
+			ASIN:                 fmt.Sprintf("B%03d", i),
+			Title:                fmt.Sprintf("Book %02d", i),
+			Authors:              []audible.Name{{Name: "Jane Doe"}},
+			PurchaseDate:         fmt.Sprintf("2026-11-%02dT10:00:00Z", i),
+			ContentDeliveryType:  "SinglePartBook",
+			ContentType:          "Product",
+			PublisherName:        "Pub",
 			MerchandisingSummary: "Desc",
 		}
 		if i == 5 {

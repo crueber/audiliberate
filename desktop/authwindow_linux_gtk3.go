@@ -58,20 +58,20 @@ var (
 	gtk_widget_set_margin_top    func(widget uintptr, margin int32)
 	gtk_widget_set_margin_bottom func(widget uintptr, margin int32)
 
-	webkit_web_context_new_ephemeral                  func() uintptr
-	webkit_web_context_get_website_data_manager       func(ctx uintptr) uintptr
-	webkit_website_data_manager_set_tls_errors_policy func(mgr uintptr, policy uint32)
-	webkit_web_context_set_tls_errors_policy          func(ctx uintptr, policy uint32)
-	webkit_web_view_new_with_context                  func(ctx uintptr) uintptr
-	webkit_web_view_get_settings                      func(view uintptr) uintptr
-	webkit_settings_set_enable_developer_extras       func(settings uintptr, enabled int32)
-	webkit_web_view_load_uri                          func(view uintptr, uri string)
-	webkit_web_view_get_uri                           func(view uintptr) uintptr
-	webkit_web_view_stop_loading                      func(view uintptr)
+	webkit_web_context_new_ephemeral                        func() uintptr
+	webkit_web_context_get_website_data_manager             func(ctx uintptr) uintptr
+	webkit_website_data_manager_set_tls_errors_policy       func(mgr uintptr, policy uint32)
+	webkit_web_context_set_tls_errors_policy                func(ctx uintptr, policy uint32)
+	webkit_web_view_new_with_context                        func(ctx uintptr) uintptr
+	webkit_web_view_get_settings                            func(view uintptr) uintptr
+	webkit_settings_set_enable_developer_extras             func(settings uintptr, enabled int32)
+	webkit_web_view_load_uri                                func(view uintptr, uri string)
+	webkit_web_view_get_uri                                 func(view uintptr) uintptr
+	webkit_web_view_stop_loading                            func(view uintptr)
 	webkit_navigation_policy_decision_get_navigation_action func(decision uintptr) uintptr
-	webkit_navigation_action_get_request              func(action uintptr) uintptr
-	webkit_uri_request_get_uri                        func(req uintptr) uintptr
-	webkit_policy_decision_ignore                     func(decision uintptr)
+	webkit_navigation_action_get_request                    func(action uintptr) uintptr
+	webkit_uri_request_get_uri                              func(req uintptr) uintptr
+	webkit_policy_decision_ignore                           func(decision uintptr)
 
 	g_object_unref        func(obj uintptr)
 	g_signal_connect_data func(instance uintptr, detailedSignal string, cHandler, data, destroyData uintptr, connectFlags uint32) uint64

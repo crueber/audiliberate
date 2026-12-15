@@ -36,3 +36,9 @@ desktop/frontend/bindings/
 
 # OS noise
 .DS_Store
+
+# Local env and nightly reports
+.env
+.env.*
+!.env.example
+reports/

@@ -1,0 +1,157 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" width="1200" height="630" role="img" aria-label="Audiliberate — Your Audible library, liberated to lossless M4B">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1200" y2="630" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#080a10"/>
+      <stop offset="50%" stop-color="#0b0f19"/>
+      <stop offset="100%" stop-color="#080b12"/>
+    </linearGradient>
+    <radialGradient id="indigoGlow" cx="0.16" cy="0.18" r="0.52">
+      <stop offset="0%" stop-color="#7c5cff" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#7c5cff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="mintGlow" cx="0.86" cy="0.88" r="0.52">
+      <stop offset="0%" stop-color="#6ee7b7" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#6ee7b7" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="headlineGrad" x1="60" y1="270" x2="560" y2="360" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#9ec5ff"/>
+      <stop offset="100%" stop-color="#6ee7b7"/>
+    </linearGradient>
+    <linearGradient id="btnGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#9ec5ff"/>
+      <stop offset="100%" stop-color="#6ee7b7"/>
+    </linearGradient>
+
+    <!-- Icon mark gradients (from assets/brand/icon.svg) -->
+    <linearGradient id="iconBg" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0b1120"/>
+      <stop offset="100%" stop-color="#131b2e"/>
+    </linearGradient>
+    <linearGradient id="neonH" x1="96" y1="256" x2="416" y2="256" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7c5cff"/>
+      <stop offset="38%" stop-color="#8fb8ff"/>
+      <stop offset="68%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#6ee7b7"/>
+    </linearGradient>
+    <linearGradient id="glassFill" x1="112" y1="270" x2="400" y2="410" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7c5cff" stop-opacity="0.34"/>
+      <stop offset="50%" stop-color="#8fb8ff" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#6ee7b7" stop-opacity="0.32"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Backdrop -->
+  <rect width="1200" height="630" fill="url(#bg)"/>
+  <rect width="1200" height="630" fill="url(#indigoGlow)"/>
+  <rect width="1200" height="630" fill="url(#mintGlow)"/>
+
+  <!-- Left column (safe margin >= 56px) -->
+  <g transform="translate(58, 128) scale(0.1171875)">
+    <rect x="0" y="0" width="512" height="512" rx="112" fill="url(#iconBg)" stroke="#232b40" stroke-width="8"/>
+    <rect x="150" y="220" width="24" height="106" rx="12" fill="url(#neonH)" fill-opacity="0.9"/>
+    <rect x="197" y="182" width="24" height="144" rx="12" fill="url(#neonH)" fill-opacity="0.94"/>
+    <rect x="244" y="150" width="24" height="176" rx="12" fill="url(#neonH)"/>
+    <rect x="291" y="182" width="24" height="144" rx="12" fill="url(#neonH)" fill-opacity="0.94"/>
+    <rect x="338" y="220" width="24" height="106" rx="12" fill="url(#neonH)" fill-opacity="0.9"/>
+    <path d="M 118 228 A 140 140 0 0 1 394 228" fill="none" stroke="url(#neonH)" stroke-width="24" stroke-linecap="round"/>
+    <path d="M 98 286 L 98 378 C 98 394 110 404 128 404 L 210 404 C 228 404 240 422 256 422 C 272 422 284 404 302 404 L 384 404 C 402 404 414 394 414 378 L 414 286" fill="none" stroke="url(#neonH)" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M 250 384 C 216 364 166 364 126 372 L 126 276 C 166 268 218 272 250 302 Z" fill="url(#glassFill)" stroke="url(#neonH)" stroke-width="7" stroke-linejoin="round"/>
+    <path d="M 262 384 C 296 364 346 364 386 372 L 386 276 C 346 268 294 272 262 302 Z" fill="url(#glassFill)" stroke="url(#neonH)" stroke-width="7" stroke-linejoin="round"/>
+  </g>
+
+  <text x="134" y="169" fill="#eef1f8" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, sans-serif" font-size="29" font-weight="750" letter-spacing="-0.6">Audiliberate</text>
+
+  <text x="58" y="248" fill="#eef1f8" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, sans-serif" font-size="45" font-weight="800" letter-spacing="-1.2">Your Audible library,</text>
+  <text x="58" y="302" fill="url(#headlineGrad)" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, sans-serif" font-size="45" font-weight="800" letter-spacing="-1.2">liberated to lossless M4B.</text>
+
+  <text x="58" y="354" fill="#98a2ba" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, sans-serif" font-size="20" font-weight="450">Pick books. Download, decrypt without re-encoding,</text>
+  <text x="58" y="383" fill="#98a2ba" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, sans-serif" font-size="20" font-weight="450">and organize by Author/Book.</text>
+
+  <!-- 3 Pill Badges -->
+  <g transform="translate(58, 434)">
+    <rect x="0" y="0" width="174" height="38" rx="19" fill="#101a20" stroke="#6ee7b7" stroke-opacity="0.38" stroke-width="1.2"/>
+    <text x="87" y="24" text-anchor="middle" fill="#6ee7b7" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="14" font-weight="650">100% Lossless Copy</text>
+
+    <rect x="186" y="0" width="184" height="38" rx="19" fill="#10141f" stroke="#232b40" stroke-width="1.2"/>
+    <text x="278" y="24" text-anchor="middle" fill="#eef1f8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="14" font-weight="600">macOS · Linux · Windows</text>
+
+    <rect x="382" y="0" width="150" height="38" rx="19" fill="#10141f" stroke="#232b40" stroke-width="1.2"/>
+    <text x="457" y="24" text-anchor="middle" fill="#eef1f8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="14" font-weight="600">Pure Go + Wails v3</text>
+  </g>
+
+  <!-- Stylized Recent 20 UI window preview inside safe margins (x=624..1142, y=112..518) -->
+  <g transform="translate(624, 112)">
+    <rect x="0" y="0" width="518" height="406" rx="16" fill="#0d111b" stroke="#2a3550" stroke-width="1.5"/>
+    <!-- Window titlebar -->
+    <rect x="0" y="0" width="518" height="34" rx="16" fill="#121725"/>
+    <rect x="0" y="18" width="518" height="16" fill="#121725"/>
+    <circle cx="20" cy="17" r="5" fill="#ff5f57"/>
+    <circle cx="36" cy="17" r="5" fill="#febc2e"/>
+    <circle cx="52" cy="17" r="5" fill="#28c840"/>
+    <text x="259" y="21" text-anchor="middle" fill="#98a2ba" font-family="-apple-system, sans-serif" font-size="11" font-weight="600">Audiliberate</text>
+
+    <!-- Top toolbar -->
+    <rect x="16" y="46" width="76" height="26" rx="7" fill="#1b2540"/>
+    <text x="54" y="63" text-anchor="middle" fill="#eef1f8" font-family="-apple-system, sans-serif" font-size="11" font-weight="650">Recent 20</text>
+    <rect x="98" y="46" width="66" height="26" rx="7" fill="#131928" stroke="#232b40"/>
+    <text x="131" y="63" text-anchor="middle" fill="#98a2ba" font-family="-apple-system, sans-serif" font-size="11" font-weight="550">All Books</text>
+
+    <!-- 3-step buttons -->
+    <rect x="266" y="46" width="78" height="26" rx="7" fill="#151c2e" stroke="#232b40"/>
+    <text x="305" y="63" text-anchor="middle" fill="#cbd5e1" font-family="-apple-system, sans-serif" font-size="11" font-weight="600">1 Download</text>
+    <rect x="350" y="46" width="72" height="26" rx="7" fill="#151c2e" stroke="#232b40"/>
+    <text x="386" y="63" text-anchor="middle" fill="#cbd5e1" font-family="-apple-system, sans-serif" font-size="11" font-weight="600">2 Convert</text>
+    <rect x="428" y="46" width="74" height="26" rx="7" fill="url(#btnGrad)"/>
+    <text x="465" y="63" text-anchor="middle" fill="#08101c" font-family="-apple-system, sans-serif" font-size="11" font-weight="700">3 Move</text>
+
+    <!-- Progress strip -->
+    <rect x="16" y="84" width="486" height="32" rx="8" fill="#111726" stroke="#232b40"/>
+    <text x="28" y="99" fill="#cbd5e1" font-family="-apple-system, sans-serif" font-size="10.5">Converting The Count of Monte Cristo…</text>
+    <text x="490" y="99" text-anchor="end" fill="#8fb8ff" font-family="ui-monospace, monospace" font-size="10">lossless AAXC → M4B</text>
+    <rect x="28" y="106" width="462" height="4" rx="2" fill="#1e273d"/>
+    <rect x="28" y="106" width="336" height="4" rx="2" fill="url(#btnGrad)"/>
+
+    <!-- Book rows -->
+    <g transform="translate(16, 128)">
+      <!-- Row 1 -->
+      <rect x="0" y="0" width="486" height="48" rx="9" fill="#121828" stroke="#232b40"/>
+      <rect x="12" y="16" width="16" height="16" rx="4" fill="#8fb8ff" fill-opacity="0.22" stroke="#8fb8ff"/>
+      <rect x="38" y="9" width="30" height="30" rx="6" fill="#2b3d66"/>
+      <text x="78" y="23" fill="#eef1f8" font-family="-apple-system, sans-serif" font-size="12" font-weight="650">The Count of Monte Cristo</text>
+      <text x="78" y="37" fill="#98a2ba" font-family="-apple-system, sans-serif" font-size="10">Alexandre Dumas · 46h 52m · 117 chapters</text>
+      <rect x="404" y="14" width="70" height="20" rx="6" fill="#261f12" stroke="#d97706" stroke-opacity="0.5"/>
+      <text x="439" y="28" text-anchor="middle" fill="#fbbf24" font-family="ui-monospace, monospace" font-size="9" font-weight="700">CONVERTED</text>
+
+      <!-- Row 2 -->
+      <rect x="0" y="56" width="486" height="48" rx="9" fill="#121828" stroke="#232b40"/>
+      <rect x="12" y="72" width="16" height="16" rx="4" fill="#8fb8ff" fill-opacity="0.22" stroke="#8fb8ff"/>
+      <rect x="38" y="65" width="30" height="30" rx="6" fill="#184b44"/>
+      <text x="78" y="79" fill="#eef1f8" font-family="-apple-system, sans-serif" font-size="12" font-weight="650">Frankenstein; or, The Modern Prometheus</text>
+      <text x="78" y="93" fill="#98a2ba" font-family="-apple-system, sans-serif" font-size="10">Mary Shelley · 8h 25m</text>
+      <rect x="396" y="70" width="78" height="20" rx="6" fill="#13223b" stroke="#3b82f6" stroke-opacity="0.5"/>
+      <text x="435" y="84" text-anchor="middle" fill="#93c5fd" font-family="ui-monospace, monospace" font-size="9" font-weight="700">DOWNLOADED</text>
+
+      <!-- Row 3 -->
+      <rect x="0" y="112" width="486" height="48" rx="9" fill="#121828" stroke="#232b40"/>
+      <rect x="12" y="128" width="16" height="16" rx="4" fill="#8fb8ff" fill-opacity="0.22" stroke="#8fb8ff"/>
+      <rect x="38" y="121" width="30" height="30" rx="6" fill="#223b6e"/>
+      <text x="78" y="135" fill="#eef1f8" font-family="-apple-system, sans-serif" font-size="12" font-weight="650">Twenty Thousand Leagues Under the Sea</text>
+      <text x="78" y="149" fill="#98a2ba" font-family="-apple-system, sans-serif" font-size="10">Jules Verne · 14h 18m</text>
+      <rect x="424" y="126" width="50" height="20" rx="6" fill="#192136" stroke="#475569" stroke-opacity="0.6"/>
+      <text x="449" y="140" text-anchor="middle" fill="#cbd5e1" font-family="ui-monospace, monospace" font-size="9" font-weight="700">READY</text>
+
+      <!-- Row 4 -->
+      <rect x="0" y="168" width="486" height="48" rx="9" fill="#101522" stroke="#1c2438"/>
+      <rect x="12" y="184" width="16" height="16" rx="4" fill="none" stroke="#3b4764"/>
+      <rect x="38" y="177" width="30" height="30" rx="6" fill="#5c3618"/>
+      <text x="78" y="191" fill="#cbd5e1" font-family="-apple-system, sans-serif" font-size="12" font-weight="600">Pride and Prejudice</text>
+      <text x="78" y="205" fill="#7d88a2" font-family="-apple-system, sans-serif" font-size="10">Jane Austen · 11h 35m</text>
+      <rect x="424" y="182" width="50" height="20" rx="6" fill="#102b24" stroke="#10b981" stroke-opacity="0.5"/>
+      <text x="449" y="196" text-anchor="middle" fill="#6ee7b7" font-family="ui-monospace, monospace" font-size="9" font-weight="700">MOVED</text>
+
+      <!-- Footer activity -->
+      <rect x="0" y="230" width="486" height="28" rx="7" fill="#0a0e17" stroke="#1b2234"/>
+      <text x="12" y="248" fill="#6ee7b7" font-family="ui-monospace, monospace" font-size="10">✓ Author/Book M4B verified · 117 chapters · cover embedded</text>
+    </g>
+  </g>
+</svg>
