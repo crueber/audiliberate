@@ -872,6 +872,8 @@ func (p *Pipeline) metadataFromBook(ctx context.Context, b store.Book) merge.Met
 	return meta
 }
 
+var moveRenameFile = os.Rename
+
 // Move performs Stage 3: moves converted M4Bs into <destDir>/<Author>/<Book>/<Book>.m4b
 // (according to Cfg.Naming), cleans staging unless KeepSource is true, and marks
 // each book status='done' in SQLite.
@@ -912,16 +914,19 @@ func (p *Pipeline) Move(ctx context.Context, asins []string, destDir string, opt
 		}
 		p.stageLog(opts, "[%d/%d] Moving %s", i+1, len(list), b.Title)
 
-		res = p.moveOne(b, destDir, opts)
+		res = p.moveOne(ctx, b, destDir, opts)
 		results = append(results, res)
 		if opts.OnBookDone != nil {
 			opts.OnBookDone(i+1, len(list), res)
+		}
+		if ctx.Err() != nil {
+			return results, ctx.Err()
 		}
 	}
 	return results, nil
 }
 
-func (p *Pipeline) moveOne(b store.Book, destDir string, opts StageOptions) BookResult {
+func (p *Pipeline) moveOne(ctx context.Context, b store.Book, destDir string, opts StageOptions) BookResult {
 	res := BookResult{ASIN: b.ASIN, Title: b.Title, Stage: "move"}
 	if !store.ValidASIN(b.ASIN) {
 		res.Status = StatusFailed
@@ -972,30 +977,59 @@ func (p *Pipeline) moveOne(b store.Book, destDir string, opts StageOptions) Book
 		}
 	}
 
-	if err := moveFileVerified(b.StagedM4BPath, final, srcInfo.Size()); err != nil {
-		_ = p.Cfg.Store.UpdateBookFailed(b.ASIN, err.Error())
-		res.Status = StatusFailed
-		res.Error = err.Error()
-		return res
-	}
-
-	var finalPDF string
+	// Plan companion PDF move upfront so totalBytes reflects both files.
+	var (
+		pdfCand     string
+		pdfSize     int64
+		movePDF     bool
+		existingPDF string
+	)
 	if b.StagedPDFPath != "" && subpathSafe(p.Cfg.WorkDir, b.StagedPDFPath) == nil {
 		if pdfInfo, perr := os.Stat(b.StagedPDFPath); perr == nil && pdfInfo.Size() > 0 {
 			candPDF := strings.TrimSuffix(final, filepath.Ext(final)) + ".pdf"
 			if strictSubpathSafe(destDir, candPDF) == nil {
 				if p.Cfg.Overwrite || func() bool { fi, se := os.Stat(candPDF); return se != nil || fi.Size() == 0 }() {
-					if merr := moveFileVerified(b.StagedPDFPath, candPDF, pdfInfo.Size()); merr != nil {
-						p.stageLog(opts, "  companion PDF move failed: %v", merr)
-					} else {
-						finalPDF = candPDF
-					}
+					pdfCand = candPDF
+					pdfSize = pdfInfo.Size()
+					movePDF = true
 				} else {
-					finalPDF = candPDF
+					existingPDF = candPDF
 				}
 			}
 		}
 	}
+
+	totalBytes := srcInfo.Size() + pdfSize
+	emitProgress := func(written int64) {
+		if opts.OnByteProgress != nil && totalBytes > 0 {
+			if written > totalBytes {
+				written = totalBytes
+			}
+			opts.OnByteProgress(b.ASIN, b.Title, written, totalBytes)
+		}
+	}
+
+	emitProgress(0)
+	if err := moveFileVerified(ctx, b.StagedM4BPath, final, srcInfo.Size(), emitProgress); err != nil {
+		if ctx.Err() == nil {
+			_ = p.Cfg.Store.UpdateBookFailed(b.ASIN, err.Error())
+		}
+		res.Status = StatusFailed
+		res.Error = err.Error()
+		return res
+	}
+
+	finalPDF := existingPDF
+	if movePDF {
+		if merr := moveFileVerified(ctx, b.StagedPDFPath, pdfCand, pdfSize, func(written int64) {
+			emitProgress(srcInfo.Size() + written)
+		}); merr != nil {
+			p.stageLog(opts, "  companion PDF move failed: %v", merr)
+		} else {
+			finalPDF = pdfCand
+		}
+	}
+	emitProgress(totalBytes)
 
 	cleared := false
 	if !p.Cfg.KeepSource {
@@ -1030,15 +1064,20 @@ func (p *Pipeline) moveOne(b store.Book, destDir string, opts StageOptions) Book
 	return res
 }
 
-func moveFileVerified(src, dst string, wantSize int64) error {
+func moveFileVerified(ctx context.Context, src, dst string, wantSize int64, onProgress func(written int64)) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return err
 	}
-	if err := os.Rename(src, dst); err != nil {
-		if cerr := atomicCopy(src, dst); cerr != nil {
+	if err := moveRenameFile(src, dst); err != nil {
+		if cerr := atomicCopyProgress(ctx, src, dst, onProgress); cerr != nil {
 			return cerr
 		}
 		_ = os.Remove(src)
+	} else if onProgress != nil {
+		onProgress(wantSize)
 	}
 	fi, err := os.Stat(dst)
 	if err != nil {

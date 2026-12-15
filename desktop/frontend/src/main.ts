@@ -982,6 +982,15 @@ async function boot() {
         $("update-banner").hidden = true;
     });
 
+    const stageVerb = (stage: string): string => {
+        switch (stage) {
+            case "download": return "Downloading";
+            case "convert": return "Converting";
+            case "move": return "Moving";
+            default: return stage ? stage[0].toUpperCase() + stage.slice(1) + "ing" : "Working";
+        }
+    };
+
     // Live stage events
     Events.On("app:update", (event) => renderUpdate(event.data as UpdateInfo));
     Events.On("stage:log", (event) => logLine(String(event.data ?? "")));
@@ -993,23 +1002,24 @@ async function boot() {
             state.activeStage = d.stage;
         }
         $("progress-bar").style.width = "0%";
-        setText("progress-title", `${d.stage[0].toUpperCase() + d.stage.slice(1)}ing…`);
+        setText("progress-title", `${stageVerb(d.stage)}…`);
         setText("progress-detail", `0 / ${d.total}`);
         updateActionBar();
     });
     Events.On("stage:progress", (event) => {
         const p = event.data as StageProgress;
         if (!p) return;
-        const label = p.stage[0].toUpperCase() + p.stage.slice(1);
-        setText("progress-title", `${label}: ${p.title}`);
+        setText("progress-title", `${stageVerb(p.stage)}: ${p.title}`);
         if (p.bytesTotal > 0) {
-            const pct = Math.round((p.bytesDone / p.bytesTotal) * 100);
+            const ratio = Math.min(1, Math.max(0, p.bytesDone / p.bytesTotal));
+            const pct = Math.round(ratio * 100);
             setText("progress-detail", `${p.current}/${p.total} · ${formatBytesMB(p.bytesDone)} / ${formatBytesMB(p.bytesTotal)} (${pct}%)`);
-            const overall = ((p.current - 1) + p.bytesDone / p.bytesTotal) / Math.max(1, p.total);
-            $("progress-bar").style.width = `${Math.round(overall * 100)}%`;
+            const overall = ((p.current - 1) + ratio) / Math.max(1, p.total);
+            $("progress-bar").style.width = `${Math.round(Math.min(1, Math.max(0, overall)) * 100)}%`;
         } else {
             setText("progress-detail", `${p.current} / ${p.total}`);
-            $("progress-bar").style.width = `${Math.round((p.current / Math.max(1, p.total)) * 100)}%`;
+            const overall = Math.max(0, p.current - 1) / Math.max(1, p.total);
+            $("progress-bar").style.width = `${Math.round(Math.min(1, Math.max(0, overall)) * 100)}%`;
         }
     });
     Events.On("stage:book", (event) => {

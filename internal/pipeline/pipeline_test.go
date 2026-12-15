@@ -6,6 +6,7 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -211,9 +212,17 @@ func TestStagedConvertAndMove(t *testing.T) {
 	}
 
 	// Stage 3: Move into <destDir>/Alice Writer/The Stage Book/The Stage Book.m4b.
-	moveRes, err := p.Move(context.Background(), []string{"B000STAGE1"}, destDir, StageOptions{})
+	var renameEvents [][2]int64
+	moveRes, err := p.Move(context.Background(), []string{"B000STAGE1"}, destDir, StageOptions{
+		OnByteProgress: func(_ string, _ string, written, total int64) {
+			renameEvents = append(renameEvents, [2]int64{written, total})
+		},
+	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(renameEvents) < 2 || renameEvents[0][0] != 0 || renameEvents[len(renameEvents)-1][0] != renameEvents[0][1] {
+		t.Fatalf("expected 0->total byte progress events on Move rename, got %v", renameEvents)
 	}
 	if len(moveRes) != 1 || moveRes[0].Status != StatusDone {
 		t.Fatalf("Move failed: %+v", moveRes)
@@ -424,5 +433,154 @@ func TestStagedMpegPassthroughChaptersAndPDF(t *testing.T) {
 	b, _ = st.GetBook("B000MPEG01")
 	if !b.HasPDF || b.OutputPDFPath != wantPDF || b.StagedPDFPath != "" {
 		t.Fatalf("unexpected DB PDF state after move: %+v", b)
+	}
+}
+
+func TestMoveReportsByteProgressAndSupportsCancel(t *testing.T) {
+	origRename := moveRenameFile
+	t.Cleanup(func() { moveRenameFile = origRename })
+	moveRenameFile = func(_, _ string) error {
+		return errors.New("simulated cross-device link")
+	}
+
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "test.db")
+	workDir := filepath.Join(dir, "work")
+	destDir := filepath.Join(dir, "audiobooks")
+
+	st, err := store.Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	if err := st.UpsertBooks([]audible.LibraryItem{
+		{
+			ASIN:                "B000MOVE01",
+			Title:               "Chunked Copy Book",
+			Authors:             []audible.Name{{Name: "Carol Copier"}},
+			ContentDeliveryType: "SinglePartBook",
+			ContentType:         "Product",
+		},
+		{
+			ASIN:                "B000MOVE02",
+			Title:               "Cancelled Copy Book",
+			Authors:             []audible.Name{{Name: "Dan Canceller"}},
+			ContentDeliveryType: "SinglePartBook",
+			ContentType:         "Product",
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	p, err := New(Config{
+		LibraryDir: destDir,
+		WorkDir:    workDir,
+		LocalOnly:  true,
+		Store:      st,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Book 1: ~2 MiB M4B + 128 KiB companion PDF across simulated cross-FS boundary.
+	w1 := filepath.Join(workDir, "B000MOVE01")
+	if err := os.MkdirAll(w1, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	m4bData := bytes.Repeat([]byte("M4B-FRAME-DATA--"), 128*1024) // 2 MiB
+	pdfData := bytes.Repeat([]byte("PDF-PAGE"), 16*1024)          // 128 KiB
+	m4b1 := filepath.Join(w1, "B000MOVE01.m4b")
+	pdf1 := filepath.Join(w1, "B000MOVE01.pdf")
+	if err := os.WriteFile(m4b1, m4bData, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(pdf1, pdfData, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpdateBookConverted("B000MOVE01", m4b1, int64(len(m4bData)), 1200, 10, true, "aaxc"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpdateBookStagedExtras("B000MOVE01", "", pdf1); err != nil {
+		t.Fatal(err)
+	}
+
+	wantTotal := int64(len(m4bData) + len(pdfData))
+	var events [][2]int64
+	res, err := p.Move(context.Background(), []string{"B000MOVE01"}, destDir, StageOptions{
+		OnByteProgress: func(_ string, _ string, written, total int64) {
+			events = append(events, [2]int64{written, total})
+		},
+	})
+	if err != nil || len(res) != 1 || res[0].Status != StatusDone {
+		t.Fatalf("cross-FS Move failed: res=%+v err=%v", res, err)
+	}
+	if len(events) < 3 {
+		t.Fatalf("expected >= 3 byte progress updates (0, intermediate, final), got %v", events)
+	}
+	if events[0][0] != 0 || events[0][1] != wantTotal {
+		t.Fatalf("first event=%v, want [0 %d]", events[0], wantTotal)
+	}
+	if events[len(events)-1][0] != wantTotal || events[len(events)-1][1] != wantTotal {
+		t.Fatalf("final event=%v, want [%d %d]", events[len(events)-1], wantTotal, wantTotal)
+	}
+	sawMid := false
+	var prev int64 = -1
+	for _, ev := range events {
+		if ev[1] != wantTotal {
+			t.Fatalf("inconsistent total in event %v, want %d", ev, wantTotal)
+		}
+		if ev[0] < prev {
+			t.Fatalf("non-monotonic progress: %d after %d", ev[0], prev)
+		}
+		if ev[0] > 0 && ev[0] < wantTotal {
+			sawMid = true
+		}
+		prev = ev[0]
+	}
+	if !sawMid {
+		t.Fatalf("expected intermediate chunk progress between 0 and %d, got %v", wantTotal, events)
+	}
+	if _, err := os.Stat(w1); !os.IsNotExist(err) {
+		t.Fatalf("staging dir %s should be removed after Move", w1)
+	}
+
+	// Book 2: Cancel mid-copy via context; verify temp cleanup and status='converted' preserved.
+	w2 := filepath.Join(workDir, "B000MOVE02")
+	if err := os.MkdirAll(w2, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	bigData := bytes.Repeat([]byte("CANCEL-CHUNK-123"), 128*1024) // 2 MiB
+	m4b2 := filepath.Join(w2, "B000MOVE02.m4b")
+	if err := os.WriteFile(m4b2, bigData, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpdateBookConverted("B000MOVE02", m4b2, int64(len(bigData)), 900, 5, false, "aaxc"); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	_, merr := p.Move(ctx, []string{"B000MOVE02"}, destDir, StageOptions{
+		OnByteProgress: func(_ string, _ string, written, total int64) {
+			if written > 0 && written < total {
+				cancel()
+			}
+		},
+	})
+	if !errors.Is(merr, context.Canceled) {
+		t.Fatalf("expected context.Canceled, got %v", merr)
+	}
+	bookDir2 := filepath.Join(destDir, "Dan Canceller", "Cancelled Copy Book")
+	if entries, rerr := os.ReadDir(bookDir2); rerr == nil {
+		for _, e := range entries {
+			t.Fatalf("unexpected leftover file after cancelled Move: %s", e.Name())
+		}
+	}
+	if _, err := os.Stat(m4b2); err != nil {
+		t.Fatalf("staged M4B should remain after cancelled Move: %v", err)
+	}
+	b2, _ := st.GetBook("B000MOVE02")
+	if b2.Status != store.StatusConverted {
+		t.Fatalf("cancelled Move book status=%q, want converted", b2.Status)
 	}
 }

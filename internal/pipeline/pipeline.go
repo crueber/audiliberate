@@ -1202,6 +1202,13 @@ func dateAfter(date, since string) bool {
 }
 
 func atomicCopy(src, dst string) error {
+	return atomicCopyProgress(context.Background(), src, dst, nil)
+}
+
+func atomicCopyProgress(ctx context.Context, src, dst string, onProgress func(written int64)) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	dstDir := filepath.Dir(dst)
 	if err := os.MkdirAll(dstDir, 0o755); err != nil {
 		return err
@@ -1216,19 +1223,62 @@ func atomicCopy(src, dst string) error {
 		return err
 	}
 	tmp := out.Name()
-	if err := out.Chmod(0o644); err != nil {
-		out.Close()
+	cleanup := func() {
+		_ = out.Close()
 		_ = os.Remove(tmp)
+	}
+	if err := out.Chmod(0o644); err != nil {
+		cleanup()
 		return err
 	}
-	if _, err := io.Copy(out, in); err != nil {
-		out.Close()
-		_ = os.Remove(tmp)
+
+	buf := make([]byte, 256*1024)
+	var written, lastReported int64
+	var lastTick time.Time
+	for {
+		if err := ctx.Err(); err != nil {
+			cleanup()
+			return err
+		}
+		nr, rerr := in.Read(buf)
+		if nr > 0 {
+			nw, werr := out.Write(buf[:nr])
+			written += int64(nw)
+			if werr != nil {
+				cleanup()
+				return werr
+			}
+			if nw != nr {
+				cleanup()
+				return io.ErrShortWrite
+			}
+			if err := ctx.Err(); err != nil {
+				cleanup()
+				return err
+			}
+			if onProgress != nil && (lastTick.IsZero() || time.Since(lastTick) >= 100*time.Millisecond) {
+				onProgress(written)
+				lastReported = written
+				lastTick = time.Now()
+			}
+		}
+		if rerr == io.EOF {
+			break
+		}
+		if rerr != nil {
+			cleanup()
+			return rerr
+		}
+	}
+	if onProgress != nil && written > lastReported {
+		onProgress(written)
+	}
+	if err := ctx.Err(); err != nil {
+		cleanup()
 		return err
 	}
 	if err := out.Sync(); err != nil {
-		out.Close()
-		_ = os.Remove(tmp)
+		cleanup()
 		return err
 	}
 	if err := out.Close(); err != nil {
