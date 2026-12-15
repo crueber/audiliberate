@@ -5,10 +5,23 @@ interface UpdateInfo {
     currentVersion: string;
     latestVersion?: string;
     releaseUrl?: string;
+    assetName?: string;
+    assetUrl?: string;
+    assetSize?: number;
+    checksumsUrl?: string;
+    canAutoUpdate: boolean;
+    autoUpdateDisabled?: string;
     available: boolean;
     isDevBuild?: boolean;
     checked: boolean;
     error?: string;
+}
+
+interface UpdateProgress {
+    phase: string;
+    bytesDone: number;
+    bytesTotal: number;
+    message?: string;
 }
 
 interface AppState {
@@ -96,6 +109,7 @@ let loginURL = "";
 let inAppSwitchToBrowser = false;
 let latestUpdate: UpdateInfo | null = null;
 let updateDismissed = false;
+let updateInstalling = false;
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -119,19 +133,39 @@ function renderUpdate(info?: UpdateInfo | null) {
     if (!info) return;
     latestUpdate = info;
     const banner = $("update-banner");
+    const installBtn = $<HTMLButtonElement>("update-install-btn");
+    const downloadBtn = $<HTMLButtonElement>("update-download-btn");
+    const dismissBtn = $<HTMLButtonElement>("update-dismiss-btn");
     const cur = formatVersionTag(info.currentVersion);
     if (info.available && !updateDismissed) {
         const latest = info.latestVersion || "a newer release";
-        setText("update-banner-text", `Update available: ${latest} (running ${cur || "current build"})`);
+        let summary = `Update available: ${latest} (running ${cur || "current build"})`;
+        if (info.canAutoUpdate) {
+            installBtn.hidden = false;
+            installBtn.disabled = updateInstalling;
+            installBtn.textContent = updateInstalling ? "Updating…" : "Update & Restart";
+            downloadBtn.className = "btn btn-ghost btn-sm";
+            downloadBtn.textContent = "Release notes";
+        } else {
+            installBtn.hidden = true;
+            downloadBtn.className = "btn btn-primary btn-sm";
+            downloadBtn.textContent = "Download";
+            if (info.autoUpdateDisabled) {
+                summary += ` · ${info.autoUpdateDisabled}`;
+            }
+        }
+        dismissBtn.hidden = updateInstalling;
+        setText("update-banner-text", summary);
         banner.hidden = false;
-    } else {
+    } else if (!updateInstalling) {
         banner.hidden = true;
     }
 
     if (info.error) {
         setText("update-status", info.error);
     } else if (info.available) {
-        setText("update-status", `Update available: ${info.latestVersion}`);
+        const note = !info.canAutoUpdate && info.autoUpdateDisabled ? ` (${info.autoUpdateDisabled})` : "";
+        setText("update-status", `Update available: ${info.latestVersion}${note}`);
     } else if (info.checked) {
         if (info.isDevBuild && info.latestVersion) {
             setText("update-status", `Latest release: ${info.latestVersion} (dev build)`);
@@ -140,6 +174,41 @@ function renderUpdate(info?: UpdateInfo | null) {
         } else {
             setText("update-status", "No published releases found.");
         }
+    }
+}
+
+function renderUpdateProgress(p?: UpdateProgress | null) {
+    if (!p) return;
+    $("update-banner").hidden = false;
+    $("update-progress-wrap").hidden = false;
+    const bar = $("update-progress-bar");
+    switch (p.phase) {
+        case "checksums":
+            bar.style.width = "0%";
+            setText("update-progress-detail", p.message || "Fetching SHA256SUMS…");
+            break;
+        case "downloading":
+            if (p.bytesTotal > 0) {
+                const ratio = Math.min(1, Math.max(0, p.bytesDone / p.bytesTotal));
+                const pct = Math.round(ratio * 100);
+                bar.style.width = `${pct}%`;
+                setText("update-progress-detail", `${formatBytesMB(p.bytesDone)} / ${formatBytesMB(p.bytesTotal)} (${pct}%)`);
+            } else {
+                setText("update-progress-detail", `${formatBytesMB(p.bytesDone)} downloaded…`);
+            }
+            break;
+        case "verifying":
+            bar.style.width = "100%";
+            setText("update-progress-detail", p.message || "Verifying SHA-256 checksum…");
+            break;
+        case "installing":
+        case "restarting":
+            bar.style.width = "100%";
+            setText("update-progress-detail", p.message || "Installing update…");
+            break;
+        case "error":
+            setText("update-progress-detail", p.message || "Update failed.");
+            break;
     }
 }
 
@@ -974,10 +1043,34 @@ async function boot() {
             btn.disabled = false;
         }
     });
+    $("update-install-btn").addEventListener("click", async () => {
+        if (updateInstalling) return;
+        const btn = $<HTMLButtonElement>("update-install-btn");
+        updateInstalling = true;
+        btn.disabled = true;
+        btn.textContent = "Updating…";
+        $("update-dismiss-btn").hidden = true;
+        $("update-progress-wrap").hidden = false;
+        $("update-progress-bar").style.width = "0%";
+        setText("update-progress-detail", "Starting update…");
+        showError("");
+        try {
+            await AppService.InstallUpdate();
+        } catch (err) {
+            updateInstalling = false;
+            btn.disabled = false;
+            btn.textContent = "Update & Restart";
+            $("update-dismiss-btn").hidden = false;
+            const msg = errorText(err);
+            setText("update-progress-detail", msg);
+            showError(msg);
+        }
+    });
     $("update-download-btn").addEventListener("click", () => {
         AppService.OpenReleaseURL(latestUpdate?.releaseUrl || "").catch((err) => showError(errorText(err)));
     });
     $("update-dismiss-btn").addEventListener("click", () => {
+        if (updateInstalling) return;
         updateDismissed = true;
         $("update-banner").hidden = true;
     });
@@ -993,6 +1086,7 @@ async function boot() {
 
     // Live stage events
     Events.On("app:update", (event) => renderUpdate(event.data as UpdateInfo));
+    Events.On("app:update-progress", (event) => renderUpdateProgress(event.data as UpdateProgress));
     Events.On("stage:log", (event) => logLine(String(event.data ?? "")));
     Events.On("stage:start", (event) => {
         const d = event.data as { stage: string; total: number };

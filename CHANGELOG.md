@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.4] - 2026-12-15
+
+### Added
+- One-click in-app **Update & Restart** for desktop releases (`desktop/updater.go`): downloads the matching platform asset over trusted GitHub HTTPS hosts, verifies it against `SHA256SUMS`, atomically swaps writable macOS `.app` bundles / Linux `.AppImage` / Windows `.exe` installs with live progress, and relaunches the updated app (falling back cleanly to GitHub Releases for system packages or read-only folders).
+
 ## [1.0.3] - 2026-12-15
 
 ### Fixed
@@ -54,7 +59,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Initial headless CLI (`cmd/audiliberate`), PKCE login helper (`cmd/audiblelogin`), pure-Go Audible client, SQLite state store, and AAX/AAXC/multipart merge pipeline foundation.
 
-[Unreleased]: https://github.com/crueber/audiliberate/compare/v1.0.3...HEAD
+[Unreleased]: https://github.com/crueber/audiliberate/compare/v1.0.4...HEAD
+[1.0.4]: https://github.com/crueber/audiliberate/compare/v1.0.3...v1.0.4
 [1.0.3]: https://github.com/crueber/audiliberate/compare/v1.0.2...v1.0.3
 [1.0.2]: https://github.com/crueber/audiliberate/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/crueber/audiliberate/compare/v1.0.0...v1.0.1

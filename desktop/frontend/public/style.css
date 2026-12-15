@@ -149,9 +149,8 @@ body {
 
 .update-banner {
     display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
+    flex-direction: column;
+    gap: 8px;
     padding: 10px 14px;
     border-radius: 12px;
     border: 1px solid rgba(110, 231, 183, 0.28);
@@ -159,11 +158,37 @@ body {
     color: var(--text);
     font-size: 13px;
 }
+.update-banner-main {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+}
 .update-banner-actions {
     display: flex;
     align-items: center;
     gap: 8px;
     flex: none;
+}
+.update-progress-wrap {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+.update-progress-track {
+    flex: 1;
+    height: 6px;
+    border-radius: 999px;
+    background: #0b0e15;
+    border: 1px solid var(--line);
+    overflow: hidden;
+}
+#update-progress-bar {
+    height: 100%;
+    width: 0%;
+    background: linear-gradient(90deg, var(--accent), var(--accent-2));
+    transition: width 160ms ease;
 }
 .btn-sm {
     padding: 5px 11px;

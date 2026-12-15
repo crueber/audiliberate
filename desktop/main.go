@@ -14,6 +14,7 @@ var assets embed.FS
 var appIcon []byte
 
 func main() {
+	cleanupStaleOldBinary()
 	cfg := loadConfig()
 	// First launch: write the defaults down so the marketplace and folders are
 	// real, editable settings instead of in-memory fallbacks.

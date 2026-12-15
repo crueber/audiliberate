@@ -81,9 +81,14 @@ Get-FileHash .\audiliberate-desktop_<version>_windows_amd64_installer.exe -Algor
 
 Compare the printed digest against the matching line in `SHA256SUMS` before installing or running.
 
-## Application Update Checks
+## Application Updates
 
-On startup (when enabled under **Settings → Check for application updates on startup**), the desktop app performs a read-only HTTPS request to GitHub's latest release API (`api.github.com/repos/crueber/audiliberate/releases/latest`). If a newer stable release tag exists, Audiliberate shows an unobtrusive banner linking to GitHub Releases; it never downloads or executes updates automatically.
+On startup (when enabled under **Settings → Check for application updates on startup**) or when clicking **Settings → Check for updates**, the desktop app performs a read-only HTTPS request to GitHub's latest release API (`api.github.com/repos/crueber/audiliberate/releases/latest`).
+
+When a newer stable release is found:
+
+- **One-click Update & Restart** (supported on writable macOS `.app` bundles, Linux `.AppImage` files, and Windows standalone executables): downloads the matching platform release archive over trusted GitHub HTTPS hosts, verifies it against the release's `SHA256SUMS` using constant-time SHA-256 comparison, replaces the running bundle/binary atomically, and relaunches Audiliberate.
+- **Manual fallback** (e.g., `.deb` system packages, DMG disk images not yet moved to `/Applications`, or read-only install directories): explains why in-app replacement isn't possible and offers a **Download** button that opens the verified GitHub Releases page.
 
 ## Nightly & Extended Checks
 

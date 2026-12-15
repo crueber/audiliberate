@@ -123,10 +123,19 @@
     <div id="app-notice" class="notice banner" hidden></div>
     <div id="app-error" class="error banner" hidden></div>
     <div id="update-banner" class="update-banner banner" hidden role="status">
-        <span id="update-banner-text">A new version of Audiliberate is available.</span>
-        <div class="update-banner-actions">
-            <button class="btn btn-primary btn-sm" id="update-download-btn" type="button">Download</button>
-            <button class="mini" id="update-dismiss-btn" type="button">Dismiss</button>
+        <div class="update-banner-main">
+            <span id="update-banner-text">A new version of Audiliberate is available.</span>
+            <div class="update-banner-actions">
+                <button class="btn btn-primary btn-sm" id="update-install-btn" type="button" hidden>Update &amp; Restart</button>
+                <button class="btn btn-ghost btn-sm" id="update-download-btn" type="button">Release notes</button>
+                <button class="mini" id="update-dismiss-btn" type="button">Dismiss</button>
+            </div>
+        </div>
+        <div id="update-progress-wrap" class="update-progress-wrap" hidden>
+            <div class="update-progress-track">
+                <div id="update-progress-bar"></div>
+            </div>
+            <span class="muted small" id="update-progress-detail">Preparing update…</span>
         </div>
     </div>
 

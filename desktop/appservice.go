@@ -100,8 +100,11 @@ type AppService struct {
 	notices          []string
 	updateInfo       *UpdateInfo
 	updateCancel     context.CancelFunc
+	updating         bool
 	checkUpdateFn    func(ctx context.Context, currentVersion string) UpdateInfo
 	openReleaseURLFn func(rawURL string) error
+	installUpdateFn  func(ctx context.Context, info UpdateInfo, onProgress func(UpdateProgress)) error
+	quitAppFn        func()
 }
 
 func NewAppService(cfg Config) *AppService {
@@ -110,6 +113,8 @@ func NewAppService(cfg Config) *AppService {
 		openAuthWin:      openAuthWindow,
 		checkUpdateFn:    checkForLatestRelease,
 		openReleaseURLFn: openBrowserURL,
+		installUpdateFn:  installReleaseUpdate,
+		quitAppFn:        quitDesktopApp,
 	}
 	s.notices = append(s.notices, cfg.Warnings...)
 	s.notices = append(s.notices, cfg.ensureDirs()...)
@@ -717,6 +722,83 @@ func (s *AppService) OpenReleaseURL(rawURL string) error {
 		fn = openBrowserURL
 	}
 	return fn(target)
+}
+
+// InstallUpdate downloads the verified release asset for this OS/arch, installs
+// it in place, and relaunches Audiliberate cleanly.
+func (s *AppService) InstallUpdate() error {
+	s.mu.Lock()
+	if s.running || s.syncing {
+		s.mu.Unlock()
+		return fmt.Errorf("finish or stop the active operation before updating")
+	}
+	if s.updating {
+		s.mu.Unlock()
+		return fmt.Errorf("an update is already in progress")
+	}
+	if s.updateInfo == nil || !s.updateInfo.Available {
+		s.mu.Unlock()
+		return fmt.Errorf("no update available")
+	}
+	info := *s.updateInfo
+	if !info.CanAutoUpdate {
+		msg := info.AutoUpdateDisabled
+		if msg == "" {
+			msg = "automatic update is not available for this installation"
+		}
+		s.mu.Unlock()
+		return fmt.Errorf("%s", msg)
+	}
+	installFn := s.installUpdateFn
+	if installFn == nil {
+		installFn = installReleaseUpdate
+	}
+	quitFn := s.quitAppFn
+	if quitFn == nil {
+		quitFn = quitDesktopApp
+	}
+	prevCancel := s.updateCancel
+	ctx, cancel := context.WithTimeout(context.Background(), updateDownloadTimeout)
+	s.updateCancel = cancel
+	s.updating = true
+	s.mu.Unlock()
+
+	if prevCancel != nil {
+		prevCancel()
+	}
+
+	s.logf("updating to %s (%s)…", info.LatestVersion, info.AssetName)
+	err := installFn(ctx, info, func(p UpdateProgress) {
+		emit("app:update-progress", p)
+	})
+	cancel()
+
+	if err != nil {
+		s.mu.Lock()
+		s.updating = false
+		s.updateCancel = nil
+		s.mu.Unlock()
+		s.logf("update failed: %v", err)
+		emit("app:update-progress", UpdateProgress{Phase: "error", Message: err.Error()})
+		return err
+	}
+
+	s.mu.Lock()
+	s.updateCancel = nil
+	s.mu.Unlock()
+	s.logf("update installed (%s); restarting…", info.LatestVersion)
+	emit("app:update-progress", UpdateProgress{Phase: "restarting", Message: "Restarting Audiliberate…"})
+	go func() {
+		time.Sleep(150 * time.Millisecond)
+		quitFn()
+	}()
+	return nil
+}
+
+func quitDesktopApp() {
+	if app := application.Get(); app != nil {
+		app.Quit()
+	}
 }
 
 // ListBooks returns non-podcast books ordered newest-added first, checking
