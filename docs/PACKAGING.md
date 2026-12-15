@@ -93,8 +93,8 @@ Universal `.dmg` and the Linux `.AppImage` in `dist/desktop/` with `SHA256SUMS`.
 Set `MAKE_DEB=1` on Linux to also generate a `.deb`.
 
 No `linuxdeploy`, FUSE, `hdiutil`, or Xcode is needed for Forgejo Linux builds.
-For public macOS distribution without Gatekeeper warnings, GitHub's `macos-15`
-job still supports optional Apple Developer ID signing and notarization secrets.
+GitHub's `desktop-macos` job also runs on `ubuntu-latest`, using pure-Go
+Wails v3.1.0 (`purego`) with ad-hoc bundle signing (`identity: "-"` / `sign: true`).
 
 ## Windows desktop
 
@@ -181,7 +181,7 @@ Go modules and npm are cached through `actions/setup-go` and
 | `cli` | `ubuntu-latest` × 6 | cross-builds each OS/arch with `CGO_ENABLED=0`, archives, uploads |
 | `desktop-linux` | `ubuntu-24.04` | GTK3/WebKit2GTK 4.1 deps, `wails3 build -tags gtk3`, tar.gz + DEB + AppImage |
 | `desktop-windows` | `windows-latest` | Go/Node/Wails/NSIS, `wails3 build`, zip exe, NSIS installer |
-| `desktop-macos` | `macos-14` | Go/Node/Wails, `.app`, zip, optional DMG/sign/notarize |
+| `desktop-macos` | `ubuntu-latest` | Go/Node/Wails pure-Go universal `.app` (`.zip`) + ad-hoc signed `.dmg` |
 | `release` | `ubuntu-latest` | on `v*` tags only: collects artifacts, writes `SHA256SUMS`, publishes the GitHub release |
 
 Version stamping:

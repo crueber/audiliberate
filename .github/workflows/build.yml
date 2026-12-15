@@ -322,12 +322,8 @@ jobs:
 
   desktop-macos:
     name: Desktop macOS
-    runs-on: macos-15
+    runs-on: ubuntu-latest
     timeout-minutes: 30
-    env:
-      # Secrets are not available in step-level `if`; resolve the switches once.
-      HAS_MACOS_CERT: ${{ secrets.MACOS_CERTIFICATE != '' && secrets.MACOS_CERTIFICATE_PASSWORD != '' && secrets.MACOS_SIGNING_IDENTITY != '' }}
-      HAS_NOTARIZATION: ${{ secrets.MACOS_CERTIFICATE != '' && secrets.APPLE_ID != '' && secrets.APPLE_APP_PASSWORD != '' && secrets.APPLE_TEAM_ID != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -367,66 +363,22 @@ jobs:
           VERSION="${{ steps.version.outputs.version }}"
           VERSION="${VERSION}" MAKE_DMG=1 MAKE_APPIMAGE=0 MAKE_DEB=0 scripts/packaging/build-desktop.sh
           DMG="dist/desktop/audiliberate-desktop_${VERSION}_macos_universal.dmg"
-          hdiutil verify "$DMG"
+          APP_SRC="desktop/.wails/build/macos/darwin-universal/package/dmg/output/audiliberate.app"
+          if [ ! -d "$APP_SRC" ]; then
+            APP_SRC="desktop/.wails/build/macos/darwin-universal/artifacts/audiliberate.app"
+          fi
+          test -f "$APP_SRC/Contents/_CodeSignature/CodeResources"
           rm -rf desktop/bin/audiliberate.app
-          cp -R desktop/.wails/build/macos/darwin-universal/artifacts/audiliberate.app desktop/bin/audiliberate.app
+          cp -a "$APP_SRC" desktop/bin/audiliberate.app
           mkdir -p dist/macos
           cp "$DMG" "dist/macos/audiliberate-desktop_${VERSION}_macos_universal.dmg"
-      - name: Import Developer ID certificate (when secrets are configured)
-        if: env.HAS_MACOS_CERT == 'true' 
-        shell: bash
-        env:
-          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
-          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
-          MACOS_KEYCHAIN_PASSWORD: ${{ secrets.MACOS_KEYCHAIN_PASSWORD }}
-        run: |
-          set -euo pipefail
-          KEYCHAIN="$RUNNER_TEMP/build.keychain-db"
-          KEYCHAIN_PASSWORD="${MACOS_KEYCHAIN_PASSWORD:-$(uuidgen)}"
-          echo "$MACOS_CERTIFICATE" | base64 -D > "$RUNNER_TEMP/cert.p12"
-          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
-          security set-keychain-settings -lut 21600 "$KEYCHAIN"
-          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
-          security import "$RUNNER_TEMP/cert.p12" -k "$KEYCHAIN" \
-            -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
-          security set-key-partition-list -S apple-tool:,apple:,codesign: \
-            -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
-          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
-          security default-keychain -s "$KEYCHAIN"
-      - name: Sign .app (when secrets are configured)
-        if: env.HAS_MACOS_CERT == 'true' 
-        shell: bash
-        env:
-          MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
-        run: |
-          set -euo pipefail
-          xattr -cr desktop/bin/audiliberate.app
-          codesign --force --deep --options runtime --timestamp \
-            --sign "$MACOS_SIGNING_IDENTITY" desktop/bin/audiliberate.app
-          codesign --verify --deep --strict --verbose=2 desktop/bin/audiliberate.app
       - name: Create zip
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p dist/macos
           NAME="audiliberate-desktop_${{ steps.version.outputs.version }}_macos_universal"
-          ditto -c -k --sequesterRsrc --keepParent desktop/bin/audiliberate.app "dist/macos/${NAME}.zip"
-      - name: Notarize and staple (when secrets are configured)
-        if: env.HAS_NOTARIZATION == 'true' 
-        shell: bash
-        env:
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: |
-          set -euo pipefail
-          NAME="audiliberate-desktop_${{ steps.version.outputs.version }}_macos_universal"
-          xcrun notarytool submit "dist/macos/${NAME}.zip" \
-            --apple-id "$APPLE_ID" --password "$APPLE_APP_PASSWORD" \
-            --team-id "$APPLE_TEAM_ID" --wait
-          xcrun stapler staple desktop/bin/audiliberate.app
-          rm -f "dist/macos/${NAME}.zip"
-          ditto -c -k --sequesterRsrc --keepParent desktop/bin/audiliberate.app "dist/macos/${NAME}.zip"
+          (cd desktop/bin && zip -r -y "$GITHUB_WORKSPACE/dist/macos/${NAME}.zip" audiliberate.app)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: desktop-macos
