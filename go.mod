@@ -3,7 +3,7 @@ module audiliberate
 go 1.26.0
 
 require (
-	github.com/Eyevinn/mp4ff v0.63.0
+	github.com/Eyevinn/mp4ff v0.65.0
 	modernc.org/sqlite v1.62.0
 )
 
