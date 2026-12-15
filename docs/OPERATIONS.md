@@ -81,6 +81,10 @@ Get-FileHash .\audiliberate-desktop_<version>_windows_amd64_installer.exe -Algor
 
 Compare the printed digest against the matching line in `SHA256SUMS` before installing or running.
 
+## Application Update Checks
+
+On startup (when enabled under **Settings → Check for application updates on startup**), the desktop app performs a read-only HTTPS request to GitHub's latest release API (`api.github.com/repos/crueber/audiliberate/releases/latest`). If a newer stable release tag exists, Audiliberate shows an unobtrusive banner linking to GitHub Releases; it never downloads or executes updates automatically.
+
 ## Nightly & Extended Checks
 
 Contributors and CI can run extended test and benchmark suites via the `Makefile`:

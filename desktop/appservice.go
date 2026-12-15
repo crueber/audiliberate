@@ -22,27 +22,29 @@ import (
 
 // AppState is the UI's top-level state.
 type AppState struct {
-	DBPath              string   `json:"dbPath"`
-	AuthOK              bool     `json:"authOk"`
-	AuthName            string   `json:"authName"`
-	Marketplace         string   `json:"marketplace"`
-	LibraryDir          string   `json:"libraryDir"`
-	WorkDir             string   `json:"workDir"`
-	Prefer              string   `json:"prefer"`
-	Naming              string   `json:"naming"`
-	KeepSource          bool     `json:"keepSource"`
-	RecentLimit         int      `json:"recentLimit"`
-	Running             bool     `json:"running"`
-	ActiveStage         string   `json:"activeStage"`
-	BookCount           int      `json:"bookCount"`
-	LastSync            string   `json:"lastSync"`
-	FullSynced          bool     `json:"fullSynced"`
-	LastFullSync        string   `json:"lastFullSync,omitempty"`
-	Logs                []string `json:"logs"`
-	LastError           string   `json:"lastError"`
-	FirstRun            bool     `json:"firstRun"`
-	InAppLoginSupported bool     `json:"inAppLoginSupported"`
-	Notice              string   `json:"notice"`
+	DBPath              string      `json:"dbPath"`
+	AuthOK              bool        `json:"authOk"`
+	AuthName            string      `json:"authName"`
+	Marketplace         string      `json:"marketplace"`
+	LibraryDir          string      `json:"libraryDir"`
+	WorkDir             string      `json:"workDir"`
+	Prefer              string      `json:"prefer"`
+	Naming              string      `json:"naming"`
+	KeepSource          bool        `json:"keepSource"`
+	RecentLimit         int         `json:"recentLimit"`
+	Running             bool        `json:"running"`
+	ActiveStage         string      `json:"activeStage"`
+	BookCount           int         `json:"bookCount"`
+	LastSync            string      `json:"lastSync"`
+	FullSynced          bool        `json:"fullSynced"`
+	LastFullSync        string      `json:"lastFullSync,omitempty"`
+	Logs                []string    `json:"logs"`
+	LastError           string      `json:"lastError"`
+	FirstRun            bool        `json:"firstRun"`
+	InAppLoginSupported bool        `json:"inAppLoginSupported"`
+	CheckUpdates        bool        `json:"checkUpdates"`
+	Update              *UpdateInfo `json:"update,omitempty"`
+	Notice              string      `json:"notice"`
 }
 
 // BookRow is one book in the UI.
@@ -81,27 +83,33 @@ type StageSummary struct {
 
 // AppService is bound to the frontend.
 type AppService struct {
-	mu          sync.Mutex
-	cfg         Config
-	db          *store.Store
-	auth        *audible.Auth
-	login       *audible.LoginSession
-	authActive  bool
-	authCancel  context.CancelFunc
-	openAuthWin func(ctx context.Context, cfg authWindowConfig) (string, error)
-	cancel      context.CancelFunc
-	running     bool
-	syncing     bool
-	activeStage string
-	logs        []string
-	lastErr     string
-	notices     []string
+	mu               sync.Mutex
+	cfg              Config
+	db               *store.Store
+	auth             *audible.Auth
+	login            *audible.LoginSession
+	authActive       bool
+	authCancel       context.CancelFunc
+	openAuthWin      func(ctx context.Context, cfg authWindowConfig) (string, error)
+	cancel           context.CancelFunc
+	running          bool
+	syncing          bool
+	activeStage      string
+	logs             []string
+	lastErr          string
+	notices          []string
+	updateInfo       *UpdateInfo
+	updateCancel     context.CancelFunc
+	checkUpdateFn    func(ctx context.Context, currentVersion string) UpdateInfo
+	openReleaseURLFn func(rawURL string) error
 }
 
 func NewAppService(cfg Config) *AppService {
 	s := &AppService{
-		cfg:         cfg,
-		openAuthWin: openAuthWindow,
+		cfg:              cfg,
+		openAuthWin:      openAuthWindow,
+		checkUpdateFn:    checkForLatestRelease,
+		openReleaseURLFn: openBrowserURL,
 	}
 	s.notices = append(s.notices, cfg.Warnings...)
 	s.notices = append(s.notices, cfg.ensureDirs()...)
@@ -164,7 +172,12 @@ func (s *AppService) State() AppState {
 		LastError:           s.lastErr,
 		FirstRun:            firstRunRequired(s.db != nil, s.auth != nil),
 		InAppLoginSupported: authWindowSupported(),
+		CheckUpdates:        s.cfg.checkUpdatesEnabled(),
 		Notice:              strings.Join(s.notices, " "),
+	}
+	if s.updateInfo != nil {
+		cp := *s.updateInfo
+		st.Update = &cp
 	}
 	if s.db != nil {
 		st.BookCount = s.db.CountLibraryBooks()
@@ -313,7 +326,7 @@ func validateDirs(libraryDir, workDir string) error {
 }
 
 // SaveSettings persists paths and preferences.
-func (s *AppService) SaveSettings(libraryDir, workDir, prefer, marketplace, naming string, keepSource bool) error {
+func (s *AppService) SaveSettings(libraryDir, workDir, prefer, marketplace, naming string, keepSource, checkUpdates bool) error {
 	s.mu.Lock()
 	nextLib := s.cfg.LibraryDir
 	if libraryDir != "" {
@@ -335,6 +348,7 @@ func (s *AppService) SaveSettings(libraryDir, workDir, prefer, marketplace, nami
 	s.cfg.Marketplace = normalizeMarketplace(marketplace)
 	s.cfg.Naming = strings.TrimSpace(naming)
 	s.cfg.KeepSource = keepSource
+	s.cfg.CheckUpdates = boolPtr(checkUpdates)
 	s.cfg.StatePath = filepath.Join(s.cfg.WorkDir, "state.json")
 	s.refreshNoticesLocked()
 	s.mu.Unlock()
@@ -622,11 +636,87 @@ func (s *AppService) OpenURL(rawURL string) error {
 	if err != nil || !strings.EqualFold(u.Scheme, "https") || !audible.IsTrustedAudibleHost(u.Hostname()) {
 		return fmt.Errorf("refusing to open untrusted URL")
 	}
+	return openBrowserURL(u.String())
+}
+
+func openBrowserURL(rawURL string) error {
 	app := application.Get()
 	if app == nil {
 		return fmt.Errorf("desktop application not initialized")
 	}
-	return app.Browser.OpenURL(u.String())
+	return app.Browser.OpenURL(rawURL)
+}
+
+// StartUpdateCheck checks GitHub Releases once in the background when enabled.
+func (s *AppService) StartUpdateCheck() {
+	if !s.configSnapshot().checkUpdatesEnabled() {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), updateCheckTimeout)
+	s.mu.Lock()
+	prev := s.updateCancel
+	s.updateCancel = cancel
+	s.mu.Unlock()
+	if prev != nil {
+		prev()
+	}
+
+	go func() {
+		defer cancel()
+		info := s.checkForUpdates(ctx)
+		if info.Available {
+			s.logf("update available: %s (running %s)", info.LatestVersion, normalizeTagVersion(info.CurrentVersion))
+		}
+	}()
+}
+
+// CheckForUpdates queries GitHub Releases and returns whether a newer build exists.
+func (s *AppService) CheckForUpdates() UpdateInfo {
+	ctx, cancel := context.WithTimeout(context.Background(), updateCheckTimeout)
+	defer cancel()
+	return s.checkForUpdates(ctx)
+}
+
+func (s *AppService) checkForUpdates(ctx context.Context) UpdateInfo {
+	s.mu.Lock()
+	fn := s.checkUpdateFn
+	s.mu.Unlock()
+	if fn == nil {
+		fn = checkForLatestRelease
+	}
+
+	info := fn(ctx, Version)
+	s.mu.Lock()
+	cp := info
+	s.updateInfo = &cp
+	s.mu.Unlock()
+	emit("app:update", info)
+	return info
+}
+
+// OpenReleaseURL opens a validated Audiliberate GitHub Releases page in the system browser.
+func (s *AppService) OpenReleaseURL(rawURL string) error {
+	target := strings.TrimSpace(rawURL)
+	if target == "" {
+		s.mu.Lock()
+		if s.updateInfo != nil && isTrustedReleaseURL(s.updateInfo.ReleaseURL) {
+			target = s.updateInfo.ReleaseURL
+		}
+		s.mu.Unlock()
+		if target == "" {
+			target = releasesPageURL
+		}
+	}
+	if !isTrustedReleaseURL(target) {
+		return fmt.Errorf("refusing to open untrusted release URL")
+	}
+	s.mu.Lock()
+	fn := s.openReleaseURLFn
+	s.mu.Unlock()
+	if fn == nil {
+		fn = openBrowserURL
+	}
+	return fn(target)
 }
 
 // ListBooks returns non-podcast books ordered newest-added first, checking
@@ -877,7 +967,11 @@ func (s *AppService) Stop() error {
 	s.mu.Lock()
 	cancel := s.cancel
 	authCancel := s.authCancel
+	updateCancel := s.updateCancel
 	s.mu.Unlock()
+	if updateCancel != nil {
+		updateCancel()
+	}
 	if authCancel != nil {
 		authCancel()
 	}

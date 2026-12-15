@@ -20,16 +20,17 @@ const (
 
 // Config is the persisted app configuration.
 type Config struct {
-	DBPath      string `json:"dbPath"`
-	AuthFile    string `json:"authFile,omitempty"` // import convenience only
-	LibraryDir  string `json:"libraryDir"`
-	WorkDir     string `json:"workDir"`
-	StatePath   string `json:"statePath"`
-	Marketplace string `json:"marketplace"`
-	Prefer      string `json:"prefer"`
-	Naming      string `json:"naming"`
-	KeepSource  bool   `json:"keepSource"`
-	RecentLimit int    `json:"recentLimit"`
+	DBPath       string `json:"dbPath"`
+	AuthFile     string `json:"authFile,omitempty"` // import convenience only
+	LibraryDir   string `json:"libraryDir"`
+	WorkDir      string `json:"workDir"`
+	StatePath    string `json:"statePath"`
+	Marketplace  string `json:"marketplace"`
+	Prefer       string `json:"prefer"`
+	Naming       string `json:"naming"`
+	KeepSource   bool   `json:"keepSource"`
+	RecentLimit  int    `json:"recentLimit"`
+	CheckUpdates *bool  `json:"checkUpdates,omitempty"`
 
 	// Warnings holds short, actionable notes about defaults that could not be
 	// applied. They are never persisted; the UI shows them so a missing folder
@@ -80,16 +81,17 @@ func resolveDefaults(p defaultPaths) (Config, []string) {
 	}
 
 	c := Config{
-		DBPath:      filepath.Join(cfgDir, "audiliberate", "audiliberate.db"),
-		AuthFile:    filepath.Join(home, ".audible", "audible.json"),
-		LibraryDir:  filepath.Join(home, "Audiobooks"),
-		WorkDir:     filepath.Join(cacheDir, "audiliberate", "work"),
-		StatePath:   filepath.Join(cacheDir, "audiliberate", "state.json"),
-		Marketplace: defaultMarketplace,
-		Prefer:      "best",
-		KeepSource:  false,
-		RecentLimit: defaultRecentLimit,
-		Warnings:    warnings,
+		DBPath:       filepath.Join(cfgDir, "audiliberate", "audiliberate.db"),
+		AuthFile:     filepath.Join(home, ".audible", "audible.json"),
+		LibraryDir:   filepath.Join(home, "Audiobooks"),
+		WorkDir:      filepath.Join(cacheDir, "audiliberate", "work"),
+		StatePath:    filepath.Join(cacheDir, "audiliberate", "state.json"),
+		Marketplace:  defaultMarketplace,
+		Prefer:       "best",
+		KeepSource:   false,
+		RecentLimit:  defaultRecentLimit,
+		CheckUpdates: boolPtr(true),
+		Warnings:     warnings,
 	}
 	return c, warnings
 }
@@ -101,6 +103,14 @@ func configPath() string {
 	// Same fallback as the defaults, so the config lives next to the database
 	// even when the OS cannot report a config folder.
 	return filepath.Join(filepath.Dir(defaultConfig().DBPath), "config.json")
+}
+
+func boolPtr(v bool) *bool {
+	return &v
+}
+
+func (c Config) checkUpdatesEnabled() bool {
+	return c.CheckUpdates == nil || *c.CheckUpdates
 }
 
 func defaultConfig() Config {

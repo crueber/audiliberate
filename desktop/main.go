@@ -61,6 +61,8 @@ func main() {
 		},
 	})
 
+	appService.StartUpdateCheck()
+
 	app.OnShutdown(func() {
 		_ = appService.Stop()
 	})

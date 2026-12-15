@@ -1,6 +1,16 @@
 import {Clipboard, Events} from "@wailsio/runtime";
 import {AppService, SystemService} from "../bindings/audiliberate/desktop";
 
+interface UpdateInfo {
+    currentVersion: string;
+    latestVersion?: string;
+    releaseUrl?: string;
+    available: boolean;
+    isDevBuild?: boolean;
+    checked: boolean;
+    error?: string;
+}
+
 interface AppState {
     dbPath: string;
     authOk: boolean;
@@ -22,6 +32,8 @@ interface AppState {
     lastError: string;
     firstRun: boolean;
     inAppLoginSupported: boolean;
+    checkUpdates: boolean;
+    update?: UpdateInfo;
     notice: string;
 }
 
@@ -82,6 +94,8 @@ let logExpanded = false;
 let syncing = false;
 let loginURL = "";
 let inAppSwitchToBrowser = false;
+let latestUpdate: UpdateInfo | null = null;
+let updateDismissed = false;
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -93,6 +107,40 @@ function errorText(err: unknown): string {
 function setText(id: string, text: string) {
     const el = document.getElementById(id);
     if (el) el.textContent = text;
+}
+
+function formatVersionTag(raw?: string): string {
+    const s = (raw || "").trim();
+    if (!s) return "";
+    return s.startsWith("v") || s.startsWith("V") ? `v${s.slice(1)}` : `v${s}`;
+}
+
+function renderUpdate(info?: UpdateInfo | null) {
+    if (!info) return;
+    latestUpdate = info;
+    const banner = $("update-banner");
+    const cur = formatVersionTag(info.currentVersion);
+    if (info.available && !updateDismissed) {
+        const latest = info.latestVersion || "a newer release";
+        setText("update-banner-text", `Update available: ${latest} (running ${cur || "current build"})`);
+        banner.hidden = false;
+    } else {
+        banner.hidden = true;
+    }
+
+    if (info.error) {
+        setText("update-status", info.error);
+    } else if (info.available) {
+        setText("update-status", `Update available: ${info.latestVersion}`);
+    } else if (info.checked) {
+        if (info.isDevBuild && info.latestVersion) {
+            setText("update-status", `Latest release: ${info.latestVersion} (dev build)`);
+        } else if (info.latestVersion) {
+            setText("update-status", `Up to date (${cur || info.latestVersion})`);
+        } else {
+            setText("update-status", "No published releases found.");
+        }
+    }
 }
 
 function showError(msg: string) {
@@ -228,6 +276,10 @@ function renderState() {
     $<HTMLSelectElement>("welcome-marketplace").value = state.marketplace || "us";
     $<HTMLInputElement>("set-naming").value = state.naming || "";
     $<HTMLInputElement>("set-keep-source").checked = !!state.keepSource;
+    $<HTMLInputElement>("set-check-updates").checked = !!state.checkUpdates;
+    if (state.update) {
+        renderUpdate(state.update);
+    }
     void refreshNamingPreview();
 
     const notice = $("app-notice");
@@ -888,6 +940,7 @@ async function boot() {
                 $<HTMLSelectElement>("set-marketplace").value,
                 $<HTMLInputElement>("set-naming").value,
                 $<HTMLInputElement>("set-keep-source").checked,
+                $<HTMLInputElement>("set-check-updates").checked,
             );
             setText("settings-status", "Saved.");
             await refreshState();
@@ -907,8 +960,30 @@ async function boot() {
             setText("reconcile-status", errorText(err));
         }
     });
+    $("check-updates").addEventListener("click", async () => {
+        const btn = $<HTMLButtonElement>("check-updates");
+        btn.disabled = true;
+        setText("update-status", "Checking…");
+        try {
+            const info = await AppService.CheckForUpdates();
+            if (info.available) updateDismissed = false;
+            renderUpdate(info);
+        } catch (err) {
+            setText("update-status", errorText(err));
+        } finally {
+            btn.disabled = false;
+        }
+    });
+    $("update-download-btn").addEventListener("click", () => {
+        AppService.OpenReleaseURL(latestUpdate?.releaseUrl || "").catch((err) => showError(errorText(err)));
+    });
+    $("update-dismiss-btn").addEventListener("click", () => {
+        updateDismissed = true;
+        $("update-banner").hidden = true;
+    });
 
     // Live stage events
+    Events.On("app:update", (event) => renderUpdate(event.data as UpdateInfo));
     Events.On("stage:log", (event) => logLine(String(event.data ?? "")));
     Events.On("stage:start", (event) => {
         const d = event.data as { stage: string; total: number };

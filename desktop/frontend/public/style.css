@@ -147,6 +147,30 @@ body {
 
 .banner { margin: 0; }
 
+.update-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 14px;
+    border-radius: 12px;
+    border: 1px solid rgba(110, 231, 183, 0.28);
+    background: rgba(110, 231, 183, 0.09);
+    color: var(--text);
+    font-size: 13px;
+}
+.update-banner-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: none;
+}
+.btn-sm {
+    padding: 5px 11px;
+    font-size: 12px;
+    border-radius: 8px;
+}
+
 .btn {
     display: inline-flex;
     align-items: center;

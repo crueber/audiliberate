@@ -122,6 +122,13 @@
 
     <div id="app-notice" class="notice banner" hidden></div>
     <div id="app-error" class="error banner" hidden></div>
+    <div id="update-banner" class="update-banner banner" hidden role="status">
+        <span id="update-banner-text">A new version of Audiliberate is available.</span>
+        <div class="update-banner-actions">
+            <button class="btn btn-primary btn-sm" id="update-download-btn" type="button">Download</button>
+            <button class="mini" id="update-dismiss-btn" type="button">Dismiss</button>
+        </div>
+    </div>
 
     <main id="view-books" class="workspace">
         <section class="action-bar card">
@@ -261,6 +268,10 @@
                 <input type="checkbox" id="set-keep-source"/>
                 <span>Keep staging files after moving to destination</span>
             </label>
+            <label class="switch-field">
+                <input type="checkbox" id="set-check-updates"/>
+                <span>Check for application updates on startup</span>
+            </label>
             <div class="form-actions">
                 <button class="btn btn-primary" type="submit">Save settings</button>
                 <span class="muted" id="settings-status"></span>
@@ -273,6 +284,10 @@
                 <div class="row wrap">
                     <button type="button" class="btn btn-ghost" id="reconcile">Reconcile destination folder</button>
                     <span class="muted small" id="reconcile-status"></span>
+                </div>
+                <div class="row wrap">
+                    <button type="button" class="btn btn-ghost" id="check-updates">Check for updates</button>
+                    <span class="muted small" id="update-status"></span>
                 </div>
                 <p class="muted small">Database: <span class="mono" id="settings-db">—</span> · <span id="version" class="mono">v0.1.0-dev</span></p>
             </div>

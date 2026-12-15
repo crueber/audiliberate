@@ -79,15 +79,15 @@ func TestSaveSettingsPreservesNamingAndKeepSource(t *testing.T) {
 	lib := filepath.Join(t.TempDir(), "MyBooks")
 	work := filepath.Join(t.TempDir(), "MyWork")
 
-	if err := svc.SaveSettings(lib, work, "aaxc", "uk", "{author}/{series}/{title}/{title}.m4b", true); err != nil {
+	if err := svc.SaveSettings(lib, work, "aaxc", "uk", "{author}/{series}/{title}/{title}.m4b", true, false); err != nil {
 		t.Fatal(err)
 	}
 	st := svc.State()
 	if st.LibraryDir != lib || st.WorkDir != work || st.Prefer != "aaxc" || st.Marketplace != "uk" {
 		t.Fatalf("unexpected state paths/prefs: %+v", st)
 	}
-	if st.Naming != "{author}/{series}/{title}/{title}.m4b" || !st.KeepSource {
-		t.Fatalf("Naming=%q KeepSource=%v, want preserved", st.Naming, st.KeepSource)
+	if st.Naming != "{author}/{series}/{title}/{title}.m4b" || !st.KeepSource || st.CheckUpdates {
+		t.Fatalf("Naming=%q KeepSource=%v CheckUpdates=%v, want preserved", st.Naming, st.KeepSource, st.CheckUpdates)
 	}
 }
 
@@ -170,10 +170,10 @@ func TestSaveSettingsRejectsUnsafeDirs(t *testing.T) {
 	svc := newTestService(t)
 	base := t.TempDir()
 	lib := filepath.Join(base, "Audiobooks")
-	if err := svc.SaveSettings(lib, lib, "best", "us", "", false); err == nil {
+	if err := svc.SaveSettings(lib, lib, "best", "us", "", false, true); err == nil {
 		t.Fatal("expected error when workDir == libraryDir")
 	}
-	if err := svc.SaveSettings(lib, base, "best", "us", "", false); err == nil {
+	if err := svc.SaveSettings(lib, base, "best", "us", "", false, true); err == nil {
 		t.Fatal("expected error when workDir contains libraryDir")
 	}
 }
