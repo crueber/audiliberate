@@ -154,6 +154,22 @@ jobs:
           fi
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "commit=${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
+      - name: Pre-fetch AppImage type2-runtime (authenticated)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          SHA="617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46"
+          DST="desktop/.wails/tools/appimage/amd64/runtime-${SHA}"
+          mkdir -p "$(dirname "$DST")"
+          curl -fsSL \
+            -H "Authorization: Bearer ${GITHUB_TOKEN}" \
+            -H "Accept: application/octet-stream" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/repos/AppImage/type2-runtime/releases/assets/657374641" \
+            -o "$DST"
+          printf '%s  %s\n' "$SHA" "$DST" | sha256sum -c -
+          chmod 0755 "$DST"
       - name: Build and package Linux desktop app
         env:
           VERSION: ${{ steps.version.outputs.version }}
