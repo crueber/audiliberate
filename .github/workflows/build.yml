@@ -111,7 +111,7 @@ jobs:
           else
             tar -C dist/cli/stage -czf "dist/cli/${NAME}.tar.gz" "${NAME}"
           fi
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cli-${{ matrix.goos }}-${{ matrix.goarch }}
           path: |
@@ -188,7 +188,7 @@ jobs:
           set -euo pipefail
           scripts/packaging/build-desktop.sh
           rm -f dist/desktop/SHA256SUMS
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: desktop-linux
           path: dist/desktop/*
@@ -313,7 +313,7 @@ jobs:
           & $signtool.FullName sign /fd SHA256 /f $pfx /p $env:WINDOWS_CERTIFICATE_PASSWORD `
             /tr http://timestamp.digicert.com /td SHA256 $installer.FullName
           if ($LASTEXITCODE -ne 0) { throw "signtool failed for installer" }
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: desktop-windows
           path: dist/windows/*
@@ -427,7 +427,7 @@ jobs:
           xcrun stapler staple desktop/bin/audiliberate.app
           rm -f "dist/macos/${NAME}.zip"
           ditto -c -k --sequesterRsrc --keepParent desktop/bin/audiliberate.app "dist/macos/${NAME}.zip"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: desktop-macos
           path: dist/macos/*
