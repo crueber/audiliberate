@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.6] - 2026-12-17
+
+### Changed
+- Docked the desktop header and command panel (`desktop/frontend/`) flush to the top, left, and right edges with an opaque container surface so scrolled book rows stay clipped below it, prevented button label wrapping (`white-space: nowrap`) and `.input` width cascade on `.search-input`, and anchored a viewport-fixed multi-stop `body::before` background gradient so tall library lists have no repeating seam.
+
 ## [1.0.5] - 2026-12-15
 
 ### Added
@@ -64,7 +69,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Initial headless CLI (`cmd/audiliberate`), PKCE login helper (`cmd/audiblelogin`), pure-Go Audible client, SQLite state store, and AAX/AAXC/multipart merge pipeline foundation.
 
-[Unreleased]: https://github.com/crueber/audiliberate/compare/v1.0.5...HEAD
+[Unreleased]: https://github.com/crueber/audiliberate/compare/v1.0.6...HEAD
+[1.0.6]: https://github.com/crueber/audiliberate/compare/v1.0.5...v1.0.6
 [1.0.5]: https://github.com/crueber/audiliberate/compare/v1.0.4...v1.0.5
 [1.0.4]: https://github.com/crueber/audiliberate/compare/v1.0.3...v1.0.4
 [1.0.3]: https://github.com/crueber/audiliberate/compare/v1.0.2...v1.0.3

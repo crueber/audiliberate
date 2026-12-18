@@ -99,209 +99,219 @@
 </section>
 
 <div class="app-shell">
-    <header class="app-header">
-        <div class="header-left">
-            <div class="brand">
-                <img class="brand-mark" src="/icon.png" alt=""/>
-                <span>Audiliberate</span>
-            </div>
+    <div class="top-chrome">
+        <div class="app-top">
+            <header class="app-header">
+                <div class="header-left">
+                    <div class="brand">
+                        <img class="brand-mark" src="/icon.png" alt=""/>
+                        <span>Audiliberate</span>
+                    </div>
 
-            <div class="segmented" role="tablist" aria-label="Book scope">
-                <button class="seg-btn is-active" id="scope-recent" type="button">Recent 20</button>
-                <button class="seg-btn" id="scope-all" type="button">All Books</button>
-            </div>
-        </div>
+                    <div class="segmented" role="tablist" aria-label="Book scope">
+                        <button class="seg-btn is-active" id="scope-recent" type="button">Recent 20</button>
+                        <button class="seg-btn" id="scope-all" type="button">All Books</button>
+                    </div>
+                </div>
 
-        <div class="header-right">
-            <input class="input search-input" id="search" type="search" placeholder="Filter title, author, series…"/>
-            <button class="btn btn-ghost" id="refresh-books" type="button">Refresh</button>
-            <button class="chip" id="account-btn" type="button" title="Audible account">Not connected</button>
-            <button class="btn btn-ghost" id="nav-settings" type="button">Settings</button>
-        </div>
-    </header>
+                <div class="header-right">
+                    <input class="input search-input" id="search" type="search" placeholder="Filter title, author, series…"/>
+                    <button class="btn btn-ghost" id="refresh-books" type="button">Refresh</button>
+                    <button class="chip" id="account-btn" type="button" title="Audible account">Not connected</button>
+                    <button class="btn btn-ghost" id="nav-settings" type="button">Settings</button>
+                </div>
+            </header>
 
-    <div id="app-notice" class="notice banner" hidden></div>
-    <div id="app-error" class="error banner" hidden></div>
-    <div id="update-banner" class="update-banner banner" hidden role="status">
-        <div class="update-banner-main">
-            <span id="update-banner-text">A new version of Audiliberate is available.</span>
-            <div class="update-banner-actions">
-                <button class="btn btn-primary btn-sm" id="update-install-btn" type="button" hidden>Update &amp; Restart</button>
-                <button class="btn btn-ghost btn-sm" id="update-download-btn" type="button">Release notes</button>
-                <button class="mini" id="update-dismiss-btn" type="button">Dismiss</button>
+            <div id="app-notice" class="notice banner" hidden></div>
+            <div id="app-error" class="error banner" hidden></div>
+            <div id="update-banner" class="update-banner banner" hidden role="status">
+                <div class="update-banner-main">
+                    <span id="update-banner-text">A new version of Audiliberate is available.</span>
+                    <div class="update-banner-actions">
+                        <button class="btn btn-primary btn-sm" id="update-install-btn" type="button" hidden>Update &amp; Restart</button>
+                        <button class="btn btn-ghost btn-sm" id="update-download-btn" type="button">Release notes</button>
+                        <button class="mini" id="update-dismiss-btn" type="button">Dismiss</button>
+                    </div>
+                </div>
+                <div id="update-progress-wrap" class="update-progress-wrap" hidden>
+                    <div class="update-progress-track">
+                        <div id="update-progress-bar"></div>
+                    </div>
+                    <span class="muted small" id="update-progress-detail">Preparing update…</span>
+                </div>
             </div>
-        </div>
-        <div id="update-progress-wrap" class="update-progress-wrap" hidden>
-            <div class="update-progress-track">
-                <div id="update-progress-bar"></div>
-            </div>
-            <span class="muted small" id="update-progress-detail">Preparing update…</span>
         </div>
     </div>
 
     <main id="view-books" class="workspace">
-        <section class="action-bar card">
-            <div class="action-row">
-                <div class="sel-controls">
-                    <span class="sel-count" id="selected-count">0 selected</span>
-                    <button class="mini" id="select-all" type="button">Select all</button>
-                    <button class="mini" id="clear-selection" type="button">Clear</button>
-                    <button class="mini" id="btn-reset" type="button" disabled title="Reset selected books to Ready and clear staging cache (keeps existing library files until replaced on Move)">Reset</button>
+        <section class="action-bar">
+            <div class="action-bar-inner">
+                <div class="action-row">
+                    <div class="sel-controls">
+                        <span class="sel-count" id="selected-count">0 selected</span>
+                        <button class="mini" id="select-all" type="button">Select all</button>
+                        <button class="mini" id="clear-selection" type="button">Clear</button>
+                        <button class="mini" id="btn-reset" type="button" disabled title="Reset selected books to Ready and clear staging cache (keeps existing library files until replaced on Move)">Reset</button>
+                    </div>
+
+                    <div class="stage-buttons">
+                        <button class="btn btn-stage" id="btn-download" type="button" disabled>
+                            <span class="step-num">1</span> Download <span class="count-pill" id="count-download">0</span>
+                        </button>
+                        <span class="arrow" aria-hidden="true">→</span>
+                        <button class="btn btn-stage" id="btn-convert" type="button" disabled>
+                            <span class="step-num">2</span> Convert <span class="count-pill" id="count-convert">0</span>
+                        </button>
+                        <span class="arrow" aria-hidden="true">→</span>
+                        <div class="move-group">
+                            <button class="dest-pill" id="btn-choose-dest" type="button" title="Choose destination folder (organized as Author/Book)">
+                                <span class="dest-label">To:</span>
+                                <span class="mono dest-path" id="dest-dir-label">~/Audiobooks</span>
+                                <span class="dest-layout">Author/Book</span>
+                            </button>
+                            <button class="btn btn-primary" id="btn-move" type="button" disabled>
+                                <span class="step-num">3</span> Move <span class="count-pill" id="count-move">0</span>
+                            </button>
+                        </div>
+                    </div>
                 </div>
 
-                <div class="stage-buttons">
-                    <button class="btn btn-stage" id="btn-download" type="button" disabled>
-                        <span class="step-num">1</span> Download <span class="count-pill" id="count-download">0</span>
-                    </button>
-                    <span class="arrow" aria-hidden="true">→</span>
-                    <button class="btn btn-stage" id="btn-convert" type="button" disabled>
-                        <span class="step-num">2</span> Convert <span class="count-pill" id="count-convert">0</span>
-                    </button>
-                    <span class="arrow" aria-hidden="true">→</span>
-                    <div class="move-group">
-                        <button class="dest-pill" id="btn-choose-dest" type="button" title="Choose destination folder (organized as Author/Book)">
-                            <span class="dest-label">To:</span>
-                            <span class="mono dest-path" id="dest-dir-label">~/Audiobooks</span>
-                            <span class="dest-layout">Author/Book</span>
-                        </button>
-                        <button class="btn btn-primary" id="btn-move" type="button" disabled>
-                            <span class="step-num">3</span> Move <span class="count-pill" id="count-move">0</span>
-                        </button>
+                <div class="progress-row" id="progress-row" hidden>
+                    <div class="progress-meta">
+                        <span id="progress-title">Working…</span>
+                        <span class="mono small" id="progress-detail">0 / 0</span>
+                    </div>
+                    <div class="progress-track">
+                        <div class="bar"><div id="progress-bar"></div></div>
+                        <button class="btn btn-danger-ghost" id="btn-stop" type="button">Stop</button>
                     </div>
                 </div>
             </div>
-
-            <div class="progress-row" id="progress-row" hidden>
-                <div class="progress-meta">
-                    <span id="progress-title">Working…</span>
-                    <span class="mono small" id="progress-detail">0 / 0</span>
-                </div>
-                <div class="progress-track">
-                    <div class="bar"><div id="progress-bar"></div></div>
-                    <button class="btn btn-danger-ghost" id="btn-stop" type="button">Stop</button>
-                </div>
-            </div>
         </section>
 
-        <section class="books-container">
-            <div id="books-list" class="books-list"></div>
-            <div id="books-empty" class="card empty-state" hidden>
-                <p class="empty-title" id="empty-title">No recent books loaded yet.</p>
-                <p class="muted" id="empty-sub">Click Refresh to load the last 20 books added to your Audible account.</p>
-                <button class="btn btn-primary" id="empty-refresh" type="button">Refresh from Audible</button>
-            </div>
-        </section>
-
-        <section class="log-drawer card">
-            <div class="log-drawer-head">
-                <button class="log-toggle" id="log-toggle" type="button" aria-expanded="false">
-                    <span class="eyebrow">Activity</span>
-                    <span class="mono small muted" id="log-latest">Ready. Select books below and follow steps 1 → 2 → 3.</span>
-                </button>
-                <div class="log-drawer-actions">
-                    <button class="mini" id="clear-log" type="button">Clear</button>
-                    <button class="mini" id="log-expand-btn" type="button">Show log</button>
+        <div class="workspace-body">
+            <section class="books-container">
+                <div id="books-list" class="books-list"></div>
+                <div id="books-empty" class="card empty-state" hidden>
+                    <p class="empty-title" id="empty-title">No recent books loaded yet.</p>
+                    <p class="muted" id="empty-sub">Click Refresh to load the last 20 books added to your Audible account.</p>
+                    <button class="btn btn-primary" id="empty-refresh" type="button">Refresh from Audible</button>
                 </div>
-            </div>
-            <pre id="log" hidden></pre>
-        </section>
+            </section>
+
+            <section class="log-drawer card">
+                <div class="log-drawer-head">
+                    <button class="log-toggle" id="log-toggle" type="button" aria-expanded="false">
+                        <span class="eyebrow">Activity</span>
+                        <span class="mono small muted" id="log-latest">Ready. Select books below and follow steps 1 → 2 → 3.</span>
+                    </button>
+                    <div class="log-drawer-actions">
+                        <button class="mini" id="clear-log" type="button">Clear</button>
+                        <button class="mini" id="log-expand-btn" type="button">Show log</button>
+                    </div>
+                </div>
+                <pre id="log" hidden></pre>
+            </section>
+        </div>
     </main>
 
-    <main id="view-settings" class="workspace settings-page" hidden>
-        <div class="settings-header">
-            <div>
-                <h1>Settings</h1>
-                <p class="subtitle">Destination library, file organization, staging folder, and Audible account.</p>
+    <main id="view-settings" class="settings-scroll" hidden>
+        <div class="settings-page">
+            <div class="settings-header">
+                <div>
+                    <h1>Settings</h1>
+                    <p class="subtitle">Destination library, file organization, staging folder, and Audible account.</p>
+                </div>
+                <button class="btn btn-primary" id="back-to-books" type="button">← Back to Books</button>
             </div>
-            <button class="btn btn-primary" id="back-to-books" type="button">← Back to Books</button>
+
+            <section class="card settings">
+                <div class="field">
+                    <span>Audible Account</span>
+                    <div class="row wrap">
+                        <p class="value" id="settings-auth">Not connected</p>
+                        <button type="button" class="btn btn-ghost" id="settings-signin">Sign in / Reconnect</button>
+                        <button type="button" class="btn btn-ghost" id="import-auth">Import audible.json</button>
+                        <button type="button" class="btn btn-ghost" id="sync-all">Sync full library</button>
+                    </div>
+                </div>
+            </section>
+
+            <form class="card settings" id="settings-form">
+                <label class="field">
+                    <span>Destination folder (where converted M4Bs are moved)</span>
+                    <div class="row">
+                        <input class="input mono" id="set-library" type="text"/>
+                        <button type="button" class="btn btn-ghost" id="browse-library">Browse</button>
+                    </div>
+                </label>
+                <label class="field">
+                    <span>Naming template <span class="muted">(blank = {author}/{title}/{title}.m4b)</span></span>
+                    <input class="input mono" id="set-naming" type="text" placeholder="{author}/{title}/{title}.m4b"/>
+                    <span class="muted small">Example output: <code class="mono" id="naming-preview">—</code></span>
+                </label>
+                <label class="field">
+                    <span>Staging folder (temporary downloads and converted M4Bs before Move)</span>
+                    <div class="row">
+                        <input class="input mono" id="set-work" type="text"/>
+                        <button type="button" class="btn btn-ghost" id="browse-work">Browse</button>
+                    </div>
+                </label>
+                <div class="two">
+                    <label class="field">
+                        <span>Preferred format</span>
+                        <select class="input" id="set-prefer">
+                            <option value="best">Best (AAXC, then AAX)</option>
+                            <option value="aaxc">AAXC only</option>
+                            <option value="aax">AAX only</option>
+                        </select>
+                    </label>
+                    <label class="field">
+                        <span>Marketplace</span>
+                        <select class="input" id="set-marketplace">
+                            <option value="us">United States</option>
+                            <option value="ca">Canada</option>
+                            <option value="uk">United Kingdom</option>
+                            <option value="de">Germany</option>
+                            <option value="fr">France</option>
+                            <option value="it">Italy</option>
+                            <option value="au">Australia</option>
+                            <option value="in">India</option>
+                            <option value="jp">Japan</option>
+                            <option value="es">Spain</option>
+                            <option value="br">Brazil</option>
+                        </select>
+                    </label>
+                </div>
+                <label class="switch-field">
+                    <input type="checkbox" id="set-keep-source"/>
+                    <span>Keep staging files after moving to destination</span>
+                </label>
+                <label class="switch-field">
+                    <input type="checkbox" id="set-check-updates"/>
+                    <span>Check for application updates on startup</span>
+                </label>
+                <div class="form-actions">
+                    <button class="btn btn-primary" type="submit">Save settings</button>
+                    <span class="muted" id="settings-status"></span>
+                </div>
+            </form>
+
+            <section class="card settings">
+                <div class="field">
+                    <span>Library Maintenance &amp; Info</span>
+                    <div class="row wrap">
+                        <button type="button" class="btn btn-ghost" id="reconcile">Reconcile destination folder</button>
+                        <span class="muted small" id="reconcile-status"></span>
+                    </div>
+                    <div class="row wrap">
+                        <button type="button" class="btn btn-ghost" id="check-updates">Check for updates</button>
+                        <span class="muted small" id="update-status"></span>
+                    </div>
+                    <p class="muted small">Database: <span class="mono" id="settings-db">—</span> · <span id="version" class="mono">v0.1.0-dev</span></p>
+                </div>
+            </section>
         </div>
-
-        <section class="card settings">
-            <div class="field">
-                <span>Audible Account</span>
-                <div class="row wrap">
-                    <p class="value" id="settings-auth">Not connected</p>
-                    <button type="button" class="btn btn-ghost" id="settings-signin">Sign in / Reconnect</button>
-                    <button type="button" class="btn btn-ghost" id="import-auth">Import audible.json</button>
-                    <button type="button" class="btn btn-ghost" id="sync-all">Sync full library</button>
-                </div>
-            </div>
-        </section>
-
-        <form class="card settings" id="settings-form">
-            <label class="field">
-                <span>Destination folder (where converted M4Bs are moved)</span>
-                <div class="row">
-                    <input class="input mono" id="set-library" type="text"/>
-                    <button type="button" class="btn btn-ghost" id="browse-library">Browse</button>
-                </div>
-            </label>
-            <label class="field">
-                <span>Naming template <span class="muted">(blank = {author}/{title}/{title}.m4b)</span></span>
-                <input class="input mono" id="set-naming" type="text" placeholder="{author}/{title}/{title}.m4b"/>
-                <span class="muted small">Example output: <code class="mono" id="naming-preview">—</code></span>
-            </label>
-            <label class="field">
-                <span>Staging folder (temporary downloads and converted M4Bs before Move)</span>
-                <div class="row">
-                    <input class="input mono" id="set-work" type="text"/>
-                    <button type="button" class="btn btn-ghost" id="browse-work">Browse</button>
-                </div>
-            </label>
-            <div class="two">
-                <label class="field">
-                    <span>Preferred format</span>
-                    <select class="input" id="set-prefer">
-                        <option value="best">Best (AAXC, then AAX)</option>
-                        <option value="aaxc">AAXC only</option>
-                        <option value="aax">AAX only</option>
-                    </select>
-                </label>
-                <label class="field">
-                    <span>Marketplace</span>
-                    <select class="input" id="set-marketplace">
-                        <option value="us">United States</option>
-                        <option value="ca">Canada</option>
-                        <option value="uk">United Kingdom</option>
-                        <option value="de">Germany</option>
-                        <option value="fr">France</option>
-                        <option value="it">Italy</option>
-                        <option value="au">Australia</option>
-                        <option value="in">India</option>
-                        <option value="jp">Japan</option>
-                        <option value="es">Spain</option>
-                        <option value="br">Brazil</option>
-                    </select>
-                </label>
-            </div>
-            <label class="switch-field">
-                <input type="checkbox" id="set-keep-source"/>
-                <span>Keep staging files after moving to destination</span>
-            </label>
-            <label class="switch-field">
-                <input type="checkbox" id="set-check-updates"/>
-                <span>Check for application updates on startup</span>
-            </label>
-            <div class="form-actions">
-                <button class="btn btn-primary" type="submit">Save settings</button>
-                <span class="muted" id="settings-status"></span>
-            </div>
-        </form>
-
-        <section class="card settings">
-            <div class="field">
-                <span>Library Maintenance & Info</span>
-                <div class="row wrap">
-                    <button type="button" class="btn btn-ghost" id="reconcile">Reconcile destination folder</button>
-                    <span class="muted small" id="reconcile-status"></span>
-                </div>
-                <div class="row wrap">
-                    <button type="button" class="btn btn-ghost" id="check-updates">Check for updates</button>
-                    <span class="muted small" id="update-status"></span>
-                </div>
-                <p class="muted small">Database: <span class="mono" id="settings-db">—</span> · <span id="version" class="mono">v0.1.0-dev</span></p>
-            </div>
-        </section>
     </main>
 </div>
 <script type="module" src="/src/main.ts"></script>
