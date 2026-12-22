@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.7] - 2026-12-22
+
+### Changed
+- Improved GitHub Actions cache hygiene: added `.github/workflows/cache-cleanup.yml` to delete closed-PR caches immediately and sweep tag, stale, and superseded caches weekly; gated CLI and desktop packaging jobs in `.github/workflows/build.yml` to version tags and `workflow_dispatch`; restricted Go/npm cache writes in `build.yml` and `.github/workflows/nightly.yml` to the fast test job on `main` (adding frontend `tsc`/`vite` + `desktop` Go checks to the test job); and grouped weekly Dependabot updates per ecosystem in `.github/dependabot.yml`.
+- Updated dependencies: bumped `typescript` (`7.0.2` → `7.1.2`) in `desktop/frontend` and `actions/upload-pages-artifact` (`5.0.0` → `5.0.1`) in `.github/workflows/pages.yml`.
+
+### Fixed
+- Populated `desktop/frontend/dist` before `make check` and `make test-slow` in `.github/workflows/nightly.yml` (full frontend build) and `.forgejo/workflows/nightly.yml` (stub HTML for `go:embed`) so fresh checkouts pass `desktop` vet/test checks.
+
 ## [1.0.6] - 2026-12-17
 
 ### Changed
@@ -69,7 +78,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Initial headless CLI (`cmd/audiliberate`), PKCE login helper (`cmd/audiblelogin`), pure-Go Audible client, SQLite state store, and AAX/AAXC/multipart merge pipeline foundation.
 
-[Unreleased]: https://github.com/crueber/audiliberate/compare/v1.0.6...HEAD
+[Unreleased]: https://github.com/crueber/audiliberate/compare/v1.0.7...HEAD
+[1.0.7]: https://github.com/crueber/audiliberate/compare/v1.0.6...v1.0.7
 [1.0.6]: https://github.com/crueber/audiliberate/compare/v1.0.5...v1.0.6
 [1.0.5]: https://github.com/crueber/audiliberate/compare/v1.0.4...v1.0.5
 [1.0.4]: https://github.com/crueber/audiliberate/compare/v1.0.3...v1.0.4

@@ -21,7 +21,7 @@ env:
 
 jobs:
   test:
-    name: Go tests
+    name: Go & frontend tests
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -31,21 +31,29 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ env.GO_VERSION }}
-          cache: true
+          cache: ${{ github.ref == 'refs/heads/main' }}
           cache-dependency-path: |
             go.sum
             desktop/go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: ${{ github.ref == 'refs/heads/main' && 'npm' || '' }}
+          cache-dependency-path: desktop/frontend/package-lock.json
+      - name: Frontend typecheck and build
+        working-directory: desktop/frontend
+        run: |
+          npm ci --ignore-scripts
+          npx tsc --noEmit
+          npm run build
       - name: Format, vet, test, build, and repo checks
         run: |
-          make fmt-check
-          go vet ./...
-          go test -count=1 ./...
+          make check
           go build ./...
-          make repo-check
-          make product-check
 
   cli:
     name: CLI ${{ matrix.goos }}/${{ matrix.goarch }}
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -71,10 +79,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ env.GO_VERSION }}
-          cache: true
-          cache-dependency-path: |
-            go.sum
-            desktop/go.sum
+          cache: false
       - name: Compute version
         id: version
         shell: bash
@@ -122,6 +127,7 @@ jobs:
 
   desktop-linux:
     name: Desktop Linux (GTK3)
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -131,15 +137,10 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ env.GO_VERSION }}
-          cache: true
-          cache-dependency-path: |
-            go.sum
-            desktop/go.sum
+          cache: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: npm
-          cache-dependency-path: desktop/frontend/package-lock.json
       - name: Install Linux dependencies (GTK3 + WebKit2GTK 4.1)
         run: |
           sudo apt-get update
@@ -197,6 +198,7 @@ jobs:
 
   desktop-windows:
     name: Desktop Windows
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     timeout-minutes: 30
     env:
@@ -209,15 +211,10 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ env.GO_VERSION }}
-          cache: true
-          cache-dependency-path: |
-            go.sum
-            desktop/go.sum
+          cache: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: npm
-          cache-dependency-path: desktop/frontend/package-lock.json
       - name: Install Wails and NSIS
         shell: pwsh
         run: |
@@ -322,6 +319,7 @@ jobs:
 
   desktop-macos:
     name: Desktop macOS
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -331,15 +329,10 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ env.GO_VERSION }}
-          cache: true
-          cache-dependency-path: |
-            go.sum
-            desktop/go.sum
+          cache: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: npm
-          cache-dependency-path: desktop/frontend/package-lock.json
       - name: Install Wails
         run: |
           CGO_ENABLED=0 go install github.com/wailsapp/wails/v3/cmd/wails3@${WAILS_VERSION}

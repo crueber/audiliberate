@@ -1,0 +1,116 @@
+name: Cache Cleanup
+
+on:
+  pull_request:
+    types: [closed]
+  schedule:
+    - cron: "23 4 * * 0"
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  pull-requests: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    name: Clean stale Actions caches
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Delete closed PR caches
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          gh cache delete --all \
+            --repo "$GITHUB_REPOSITORY" \
+            --ref "refs/pull/${PR_NUMBER}/merge" \
+            --succeed-on-no-caches
+      - name: Sweep tag, closed-PR, stale, and superseded caches
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import datetime
+          import json
+          import os
+          import re
+          import subprocess
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          raw_pages = subprocess.check_output(
+              ["gh", "api", "--paginate", "--slurp", f"repos/{repo}/actions/caches?per_page=100"],
+              text=True,
+          )
+          caches = [c for page in json.loads(raw_pages) for c in page.get("actions_caches", [])]
+          open_prs = {
+              str(pr["number"])
+              for pr in json.loads(
+                  subprocess.check_output(
+                      ["gh", "pr", "list", "--repo", repo, "--state", "open", "--limit", "200", "--json", "number"],
+                      text=True,
+                  )
+              )
+          }
+          now = datetime.datetime.now(datetime.timezone.utc)
+          cutoff = now - datetime.timedelta(days=5)
+
+          def family(key):
+              m = re.match(r"^(setup-go-.+?-go)-", key)
+              if m:
+                  return m.group(1)
+              m = re.match(r"^(node-cache-.+?-npm)-", key)
+              if m:
+                  return m.group(1)
+              return key
+
+          to_delete = {}
+          main_groups = {}
+          for c in caches:
+              cid = c["id"]
+              ref = c.get("ref", "")
+              key = c.get("key", "")
+              ts = datetime.datetime.fromisoformat(c["last_accessed_at"].replace("Z", "+00:00"))
+              if "refs/tags/" in ref:
+                  to_delete[cid] = f"tag cache ({ref})"
+                  continue
+              m = re.match(r"^refs/pull/(\d+)/merge$", ref)
+              if m:
+                  if m.group(1) not in open_prs:
+                      to_delete[cid] = f"closed PR ({ref})"
+                  continue
+              if ts < cutoff:
+                  to_delete[cid] = f"stale >5d ({c['last_accessed_at']})"
+                  continue
+              if ref in ("refs/heads/main", "refs/heads/master"):
+                  main_groups.setdefault((ref, family(key)), []).append((ts, c))
+
+          for grp, items in main_groups.items():
+              items.sort(key=lambda x: x[0], reverse=True)
+              for _, c in items[1:]:
+                  to_delete[c["id"]] = f"superseded in {grp[1]}"
+
+          print(f"Found {len(caches)} caches; deleting {len(to_delete)}.")
+          deleted = 0
+          for cid, reason in to_delete.items():
+              res = subprocess.run(
+                  ["gh", "api", "-X", "DELETE", f"repos/{repo}/actions/caches/{cid}"],
+                  capture_output=True,
+                  text=True,
+              )
+              if res.returncode == 0:
+                  deleted += 1
+                  print(f"Deleted {cid}: {reason}")
+              elif "404" in res.stderr:
+                  print(f"Already gone {cid}: {reason}")
+              else:
+                  print(f"Failed deleting {cid} ({reason}): {res.stderr.strip()}")
+                  raise SystemExit(res.returncode)
+          print(f"Sweep complete: deleted {deleted} caches.")
+          PY
