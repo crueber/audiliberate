@@ -1,72 +1,60 @@
-# nfpm configuration for the Linux desktop package.
-#
-# The default build (scripts/packaging/build-desktop.sh and CI) uses
-# `-tags gtk3` for broad compatibility, so the dependencies below target
-# GTK3 + WebKit2GTK 4.1. If you build with GTK4 + WebKitGTK 6.0 instead
-# (TAGS="" on a modern distro), swap the depends/overrides for the GTK4 block
-# at the bottom of this file.
-#
-# VERSION, GOARCH, GIT_COMMITTER_NAME and GIT_COMMITTER_EMAIL are supplied by
-# the build script/CI (nfpm expands ${...} from the environment).
-name: "audiliberate"
-arch: ${GOARCH}
+# nfpm configuration for native Linux desktop packages (.pkg.tar.zst, .deb, .rpm).
+# Invoked from repository root by scripts/packaging/build-desktop.sh.
+# Uses GTK3 + WebKit2GTK 4.1 (`-tags purego,gtk3`) for broad distro compatibility.
+name: "audiliberate-desktop"
+arch: "${GOARCH}"
 platform: "linux"
-version: "${VERSION}"
+version: "${PKG_VERSION}"
+release: "1"
 section: "sound"
 priority: "optional"
-maintainer: ${GIT_COMMITTER_NAME} <${GIT_COMMITTER_EMAIL}>
-description: "Turn an Audible library into tagged, chaptered M4B files"
+maintainer: "${MAINTAINER}"
+description: |
+  Turn an Audible library into tagged, chaptered M4B audiobooks.
+  Pure-Go Audible client, AAX/AAXC decryptor, multipart merger, and desktop UI.
 vendor: "Audiliberate"
 homepage: "https://github.com/crueber/audiliberate"
 license: "MIT"
-release: "1"
 
 contents:
-  - src: "./bin/audiliberate"
-    dst: "/usr/local/bin/audiliberate"
-  - src: "./build/appicon.png"
-    dst: "/usr/share/icons/hicolor/1024x1024/apps/audiliberate.png"
-  - src: "./build/linux/audiliberate.desktop"
+  - src: "${NFPM_STAGE_DIR}/audiliberate-desktop"
+    dst: "/usr/bin/audiliberate-desktop"
+    file_info:
+      mode: 0755
+  - src: "${NFPM_STAGE_DIR}/audiliberate.desktop"
     dst: "/usr/share/applications/audiliberate.desktop"
+    file_info:
+      mode: 0644
+  - src: "assets/brand/icon.svg"
+    dst: "/usr/share/icons/hicolor/scalable/apps/audiliberate.svg"
+    file_info:
+      mode: 0644
+  - src: "docs/assets/icon.png"
+    dst: "/usr/share/icons/hicolor/256x256/apps/audiliberate.png"
+    file_info:
+      mode: 0644
+  - src: "LICENSE"
+    dst: "/usr/share/licenses/audiliberate-desktop/LICENSE"
+    file_info:
+      mode: 0644
 
-# GTK3 + WebKit2GTK 4.1 stack (default, produced with `-tags gtk3`).
-# Ubuntu 24.04 renamed GTK3 to the time_t variant; accept either.
-depends:
-  - libgtk-3-0 | libgtk-3-0t64
-  - libwebkit2gtk-4.1-0
-
-# Distribution-specific overrides for different package formats
 overrides:
-  # RPM packages for Fedora / RHEL / AlmaLinux / Rocky Linux
+  deb:
+    depends:
+      - libgtk-3-0 | libgtk-3-0t64
+      - libwebkit2gtk-4.1-0
+      - hicolor-icon-theme
   rpm:
     depends:
       - gtk3
       - webkit2gtk4.1
-
-  # Arch Linux packages
+      - hicolor-icon-theme
   archlinux:
     depends:
       - gtk3
       - webkit2gtk-4.1
+      - hicolor-icon-theme
 
-# scripts section to ensure desktop database is updated after install
 scripts:
-  postinstall: "./build/linux/nfpm/scripts/postinstall.sh"
-  # You can also add preremove, postremove if needed
-  # preremove: "./build/linux/nfpm/scripts/preremove.sh"
-  # postremove: "./build/linux/nfpm/scripts/postremove.sh"
-
-# GTK4 + WebKitGTK 6.0 equivalents (used when building without `-tags gtk3`):
-#
-# depends:
-#   - libgtk-4-1
-#   - libwebkitgtk-6.0-4
-# overrides:
-#   rpm:
-#     depends:
-#       - gtk4
-#       - webkitgtk6.0
-#   archlinux:
-#     depends:
-#       - gtk4
-#       - webkitgtk-6.0
+  postinstall: "desktop/build/linux/nfpm/scripts/postinstall.sh"
+  postremove: "desktop/build/linux/nfpm/scripts/postremove.sh"

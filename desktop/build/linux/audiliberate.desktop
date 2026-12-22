@@ -1,12 +1,13 @@
 [Desktop Entry]
+Version=1.0
 Type=Application
 Name=Audiliberate
+GenericName=Audible Library to M4B
+Comment=Download, decrypt, and organize your Audible library into tagged, chaptered M4B audiobooks
 Exec=audiliberate
 Icon=audiliberate
-Categories=AudioVideo;Audio;
-Comment=Turn an Audible library into tagged, chaptered M4B files
 Terminal=false
-Keywords=audible;audiobook;m4b;aax;aaxc;
-Version=1.0
-GenericName=Audible Library to M4B
-StartupNotify=false
+Categories=AudioVideo;Audio;Utility;
+Keywords=audible;audiobook;audiobooks;m4b;aax;aaxc;drm;decrypt;converter;download;library;books;audiobookshelf;
+StartupNotify=true
+StartupWMClass=Audiliberate

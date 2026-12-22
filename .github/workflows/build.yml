@@ -148,9 +148,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libgtk-3-0 libwebkit2gtk-4.1-0 libglib2.0-bin shared-mime-info
-      - name: Install Wails
+      - name: Install Wails and nfpm
         run: |
           CGO_ENABLED=0 go install github.com/wailsapp/wails/v3/cmd/wails3@${WAILS_VERSION}
+          CGO_ENABLED=0 go install github.com/goreleaser/nfpm/v2/cmd/nfpm@latest
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
       - name: Compute version
         id: version
@@ -184,9 +185,10 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
           MAKE_DMG: "0"
-          MAKE_DEB: "1"
-          REQUIRE_DEB: "1"
           MAKE_APPIMAGE: "1"
+          MAKE_LINUX_TARBALL: "1"
+          MAKE_LINUX_PKGS: "1"
+          REQUIRE_LINUX_PKGS: "1"
         run: |
           set -euo pipefail
           scripts/packaging/build-desktop.sh
@@ -335,9 +337,10 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
-      - name: Install Wails
+      - name: Install Wails and nfpm
         run: |
           CGO_ENABLED=0 go install github.com/wailsapp/wails/v3/cmd/wails3@${WAILS_VERSION}
+          CGO_ENABLED=0 go install github.com/goreleaser/nfpm/v2/cmd/nfpm@latest
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
       - name: Compute version
         id: version

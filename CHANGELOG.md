@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.10] - 2026-12-22
+
+### Added
+- Linux / Omarchy (Walker launcher, no AUR) desktop install path: added Walker-friendly `Keywords=` and `hicolor` SVG + PNG icon bundling, a POSIX `sh` user-local installer (`scripts/install-desktop.sh`) with redirect-based latest release lookup, `SHA256SUMS` verification, absolute `Exec=` rewriting, `purego`-aware GTK3/WebKit2GTK checks, and `--uninstall`, plus `nfpm` native desktop packages (`.pkg.tar.zst`, `.deb`, `.rpm`) and `audiliberate-desktop_*_linux_amd64.tar.gz` wired into release workflows and docs.
+
 ## [1.0.9] - 2026-12-22
 
 ### Fixed
@@ -88,7 +93,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Initial headless CLI (`cmd/audiliberate`), PKCE login helper (`cmd/audiblelogin`), pure-Go Audible client, SQLite state store, and AAX/AAXC/multipart merge pipeline foundation.
 
-[Unreleased]: https://github.com/crueber/audiliberate/compare/v1.0.9...HEAD
+[Unreleased]: https://github.com/crueber/audiliberate/compare/v1.0.10...HEAD
+[1.0.10]: https://github.com/crueber/audiliberate/compare/v1.0.9...v1.0.10
 [1.0.9]: https://github.com/crueber/audiliberate/compare/v1.0.8...v1.0.9
 [1.0.8]: https://github.com/crueber/audiliberate/compare/v1.0.7...v1.0.8
 [1.0.7]: https://github.com/crueber/audiliberate/compare/v1.0.6...v1.0.7

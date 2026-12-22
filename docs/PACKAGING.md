@@ -14,20 +14,23 @@ Audiliberate ships two things:
 
 | Platform | CLI | Desktop |
 | --- | --- | --- |
-| Linux amd64/arm64 | `.tar.gz` | `.AppImage` (pure-Go SquashFS), optional `.deb` |
+| Linux amd64/arm64 | `.tar.gz` (`audiliberate_*`) | `.AppImage` (pure-Go SquashFS), `.tar.gz` (+ `install-desktop.sh`), `.pkg.tar.zst`, `.deb`, `.rpm` (`amd64` / `x86_64`) |
 | Windows amd64/arm64 | `.zip` | `.zip` (exe), NSIS `-installer.exe` |
 | macOS universal (arm64 + amd64) | `.tar.gz` | `.dmg` (pure-Go universal + ad-hoc signed, built on Linux or macOS) |
 
 Release archives are named:
 
 ```
-audiliberate_<version>_<os>_<arch>.tar.gz             # CLI, linux/darwin
-audiliberate_<version>_windows_<arch>.zip             # CLI
-audiliberate-desktop_<version>_linux_<arch>.AppImage  # desktop Linux AppImage
-audiliberate_<version>_<arch>.deb                     # optional desktop DEB
-audiliberate-desktop_<version>_windows_amd64.zip      # desktop exe
+audiliberate_<version>_<os>_<arch>.tar.gz                        # CLI, linux/darwin
+audiliberate_<version>_windows_<arch>.zip                        # CLI
+audiliberate-desktop_<version>_linux_amd64.AppImage              # desktop Linux AppImage
+audiliberate-desktop_<version>_linux_amd64.tar.gz                # desktop tarball + install-desktop.sh
+audiliberate-desktop_<version>_linux_amd64.deb                   # Debian / Ubuntu desktop package
+audiliberate-desktop_<version>_linux_x86_64.rpm                  # Fedora / RHEL desktop package
+audiliberate-desktop_<version>_linux_x86_64.pkg.tar.zst          # Arch / Omarchy desktop package
+audiliberate-desktop_<version>_windows_amd64.zip                 # desktop exe
 audiliberate-desktop_<version>_windows_amd64_installer.exe
-audiliberate-desktop_<version>_macos_universal.dmg    # universal macOS DMG
+audiliberate-desktop_<version>_macos_universal.dmg               # universal macOS DMG
 ```
 
 `<version>` is `git describe --tags --always --dirty` with the leading `v`
@@ -88,9 +91,12 @@ scripts/packaging/build-desktop.sh
 
 `desktop/wails.yaml` defines `macos` (`darwin/universal` `.dmg` via `purego`) and
 `linux` (`linux/amd64` `.AppImage` via `purego` + `gtk3` + `appimage.CreateNative`).
-On Linux, `scripts/packaging/build-desktop.sh` produces **both** the macOS
-Universal `.dmg` and the Linux `.AppImage` in `dist/desktop/` with `SHA256SUMS`.
-Set `MAKE_DEB=1` on Linux to also generate a `.deb`.
+On Linux, `scripts/packaging/build-desktop.sh` produces the macOS Universal `.dmg`,
+the Linux `.AppImage`, and the portable Linux desktop `.tar.gz` (bundling
+`scripts/install-desktop.sh`, `audiliberate.desktop`, and `hicolor` SVG + PNG
+icons) in `dist/desktop/` with `SHA256SUMS`. Set `MAKE_LINUX_PKGS=1` on Linux or
+macOS (with `nfpm` installed) to also generate native `.pkg.tar.zst`, `.deb`, and
+`.rpm` packages from `desktop/build/linux/nfpm/nfpm.yaml`.
 
 No `linuxdeploy`, FUSE, `hdiutil`, or Xcode is needed for Forgejo Linux builds.
 GitHub's `desktop-macos` job also runs on `ubuntu-latest`, using pure-Go
@@ -179,7 +185,7 @@ Go modules and npm are cached through `actions/setup-go` and
 | --- | --- | --- |
 | `test` | `ubuntu-latest` | `go test ./...`, `go build ./...` |
 | `cli` | `ubuntu-latest` × 6 | cross-builds each OS/arch with `CGO_ENABLED=0`, archives, uploads |
-| `desktop-linux` | `ubuntu-24.04` | GTK3/WebKit2GTK 4.1 deps, `wails3 build -tags gtk3`, tar.gz + DEB + AppImage |
+| `desktop-linux` | `ubuntu-24.04` | GTK3/WebKit2GTK 4.1 deps, `wails3` + `nfpm`, AppImage + tarball + `.deb`/`.rpm`/`.pkg.tar.zst` |
 | `desktop-windows` | `windows-latest` | Go/Node/Wails/NSIS, `wails3 build`, zip exe, NSIS installer |
 | `desktop-macos` | `ubuntu-latest` | Go/Node/Wails pure-Go universal `.app` (`.zip`) + ad-hoc signed `.dmg` |
 | `release` | `ubuntu-latest` | on `v*` tags only: collects artifacts, writes `SHA256SUMS`, publishes the GitHub release |
@@ -187,7 +193,7 @@ Go modules and npm are cached through `actions/setup-go` and
 Version stamping:
 
 - CLI: git-describe value in `-ldflags -X main.version/main.commit`.
-- Linux DEB: `VERSION`/`GOARCH` exported to nfpm.
+- Linux desktop packages: `PKG_VERSION`/`GOARCH`/`NFPM_STAGE_DIR` exported to `nfpm`.
 - Windows: `desktop/build/windows/info.json` is rewritten in the runner.
 - macOS: `CFBundleShortVersionString`/`CFBundleVersion` are rewritten in
   `Info.plist` before the app bundle is created.
@@ -226,11 +232,9 @@ calling a release good:
 1. Download the artifact and check `sha256sum -c SHA256SUMS` (or
    `shasum -a 256 -c`).
 2. **Linux**
-   - `tar xzf ... && ./audiliberate-desktop_*/audiliberate` starts the GUI and shows
-     no terminal output.
-   - `sudo apt install ./audiliberate_<version>_amd64.deb` resolves GTK3/
-     WebKit2GTK deps; launch from the app menu; `audiliberate` is on `PATH`.
-   - If present, `chmod +x *.AppImage && ./*.AppImage` launches without FUSE.
+   - `scripts/install-desktop.sh` (or `curl -fsSL https://raw.githubusercontent.com/crueber/audiliberate/main/scripts/install-desktop.sh | sh`) verifies `SHA256SUMS`, installs `~/.local/bin/audiliberate-desktop`, SVG/PNG icons, and `~/.local/share/applications/audiliberate.desktop` with an absolute `Exec=` path (appears in Walker `Super + Space`).
+   - `sudo pacman -U audiliberate-desktop_<version>_linux_x86_64.pkg.tar.zst` (Arch/Omarchy), `sudo apt install ./audiliberate-desktop_<version>_linux_amd64.deb` (Debian/Ubuntu), or `sudo dnf install ./audiliberate-desktop_<version>_linux_x86_64.rpm` (Fedora) installs `/usr/bin/audiliberate-desktop`, icons, and launcher entry.
+   - `chmod +x *.AppImage && ./*.AppImage` launches without FUSE.
    - Settings → register/import auth, run one short book, verify the `.m4b`.
 3. **Windows 11**
    - Unzip and run `audiliberate.exe`; no console window.

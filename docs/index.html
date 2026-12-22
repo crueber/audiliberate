@@ -125,23 +125,42 @@
       <div class="container">
         <div class="band-head">
           <h2>Built for macOS, Linux, Windows, and headless servers</h2>
-          <p>Every release ships checksummed native installers and static Go CLI binaries with unified <span class="mono">SHA256SUMS</span>.</p>
+          <p>Every release ships checksummed desktop installers (<span class="mono">audiliberate-desktop_*</span>) and static Go CLI binaries (<span class="mono">audiliberate_*</span>) with unified <span class="mono">SHA256SUMS</span>.</p>
         </div>
-        <div class="grid-3">
+
+        <article class="card dl-quick-card">
+          <h3>Linux &amp; Omarchy Quick Install (Walker Launcher, No AUR)</h3>
+          <p>Installs the verified desktop release into <span class="mono">~/.local/bin</span>, registers SVG/PNG <span class="mono">hicolor</span> icons, and writes an absolute-<span class="mono">Exec=</span> launcher entry so <strong>Audiliberate</strong> appears in Omarchy Walker (<span class="mono">Super + Space</span>) immediately.</p>
+          <pre class="code-block">curl -fsSL https://raw.githubusercontent.com/crueber/audiliberate/main/scripts/install-desktop.sh | sh</pre>
+          <p class="dl-note">Verifies <span class="mono">SHA256SUMS</span> over HTTPS without touching the rate-limited GitHub API. Remove anytime with <span class="mono">--uninstall</span> (keeps your library and database).</p>
+        </article>
+
+        <div class="dl-grid">
           <article class="card dl-card">
-            <h3>macOS Universal (.dmg)</h3>
+            <h3>Linux Desktop (<span class="mono">x86_64</span> / <span class="mono">amd64</span>)</h3>
+            <p>Native GTK3 + WebKit2GTK 4.1 packages install <span class="mono">/usr/bin/audiliberate-desktop</span> and menu icons, or use the portable AppImage / tarball:</p>
+            <ul class="dl-list">
+              <li><strong>Arch / Omarchy:</strong> <span class="mono">sudo pacman -U audiliberate-desktop_*_linux_x86_64.pkg.tar.zst</span></li>
+              <li><strong>Debian / Ubuntu:</strong> <span class="mono">sudo apt install ./audiliberate-desktop_*_linux_amd64.deb</span></li>
+              <li><strong>Fedora / RHEL:</strong> <span class="mono">sudo dnf install ./audiliberate-desktop_*_linux_x86_64.rpm</span></li>
+              <li><strong>Portable:</strong> <span class="mono">audiliberate-desktop_*_linux_amd64.AppImage</span> or <span class="mono">.tar.gz</span></li>
+            </ul>
+            <a class="dl-file" href="https://github.com/crueber/audiliberate/releases/latest">Get audiliberate-desktop_*_linux_* &rarr;</a>
+          </article>
+          <article class="card dl-card">
+            <h3>macOS Desktop (Universal)</h3>
             <p>Apple Silicon &amp; Intel universal native <span class="mono">.app</span> bundle inside a drag-to-Applications disk image. Ad-hoc signed — see <a href="#first-launch">The first launch</a> below.</p>
-            <span class="dl-file">audiliberate-desktop_*_macos_universal.dmg</span>
+            <a class="dl-file" href="https://github.com/crueber/audiliberate/releases/latest">audiliberate-desktop_*_macos_universal.dmg &rarr;</a>
           </article>
           <article class="card dl-card">
-            <h3>Linux Desktop (.AppImage)</h3>
-            <p>Portable x86_64 AppImage powered by GTK3 + WebKit2GTK 4.1 (<span class="mono">chmod +x</span> and run).</p>
-            <span class="dl-file">audiliberate-desktop_*_linux_amd64.AppImage</span>
+            <h3>Windows Desktop (<span class="mono">amd64</span>)</h3>
+            <p>Native desktop installer with automatic WebView2 bootstrapper plus portable zip bundle.</p>
+            <a class="dl-file" href="https://github.com/crueber/audiliberate/releases/latest">audiliberate-desktop_*_windows_amd64_installer.exe &rarr;</a>
           </article>
           <article class="card dl-card">
-            <h3>Windows &amp; Headless CLI</h3>
-            <p>Windows NSIS/ZIP desktop build plus standalone CLI (<span class="mono">amd64</span> / <span class="mono">arm64</span>) for NAS or cron automation.</p>
-            <span class="dl-file">audiliberate_{os}_{arch}</span>
+            <h3>Headless CLI / Server (<span class="mono">amd64</span> &amp; <span class="mono">arm64</span>)</h3>
+            <p>Standalone <span class="mono">audiliberate</span> binary for Linux, macOS, and Windows servers, cron jobs, or NAS automation (distinct from <span class="mono">audiliberate-desktop_*</span>).</p>
+            <a class="dl-file" href="https://github.com/crueber/audiliberate/releases/latest">audiliberate_*_{os}_{arch}.{tar.gz,zip} &rarr;</a>
           </article>
         </div>
 

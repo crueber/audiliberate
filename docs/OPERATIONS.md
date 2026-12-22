@@ -88,7 +88,7 @@ On startup (when enabled under **Settings → Check for application updates on s
 When a newer stable release is found:
 
 - **One-click Update & Restart** (supported on writable macOS `.app` bundles, Linux `.AppImage` files, and Windows standalone executables): downloads the matching platform release archive over trusted GitHub HTTPS hosts, verifies it against the release's `SHA256SUMS` using constant-time SHA-256 comparison, replaces the running bundle/binary atomically, and relaunches Audiliberate.
-- **Manual fallback** (e.g., `.deb` system packages, DMG disk images not yet moved to `/Applications`, or read-only install directories): explains why in-app replacement isn't possible and offers a **Download** button that opens the verified GitHub Releases page.
+- **Manual fallback** (e.g., `.pkg.tar.zst`, `.deb`, or `.rpm` system packages, user-local `~/.local/bin` installs via `install-desktop.sh`, DMG disk images not yet moved to `/Applications`, or read-only install directories): explains why in-app replacement isn't possible and offers a **Download** button that opens the verified GitHub Releases page.
 
 ## Nightly & Extended Checks
 

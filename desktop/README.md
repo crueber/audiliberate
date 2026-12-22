@@ -5,7 +5,18 @@ the **Recent 20 / All Books** view with one-click selection and the 3-step
 **Download → Convert → Move** workflow, and **Settings**. No localhost server,
 no ports, no browser tab.
 
-## Run it
+## Install on Linux / Omarchy (no AUR)
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/crueber/audiliberate/main/scripts/install-desktop.sh | sh
+```
+
+Or install a native package from GitHub Releases:
+- **Arch / Omarchy:** `sudo pacman -U audiliberate-desktop_<version>_linux_x86_64.pkg.tar.zst`
+- **Debian / Ubuntu:** `sudo apt install ./audiliberate-desktop_<version>_linux_amd64.deb`
+- **Fedora / RHEL:** `sudo dnf install ./audiliberate-desktop_<version>_linux_x86_64.rpm`
+
+## Run it from source
 
 ```bash
 cd desktop

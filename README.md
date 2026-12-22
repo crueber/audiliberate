@@ -55,12 +55,35 @@
 
 ## Install
 
-Pre-built binaries and installers are published on [Releases](https://github.com/crueber/audiliberate/releases/latest) with `SHA256SUMS`:
+### Linux / Omarchy quick install (Walker launcher, no AUR)
 
-- **macOS (Apple Silicon & Intel Universal):** `audiliberate-desktop_<version>_macos_universal.dmg` — drag `Audiliberate` into `Applications`.
-- **Linux (`x86_64`):** `audiliberate-desktop_<version>_linux_amd64.AppImage` — `chmod +x` and run (`libwebkit2gtk-4.1-0` / `libgtk-3-0`).
-- **Windows (`amd64`):** NSIS installer or portable `.zip`.
-- **Headless CLI (`audiliberate`):** Linux, macOS, and Windows archives/binaries (`amd64` & `arm64`) for servers and NAS automation.
+Install the desktop app user-locally into `~/.local/bin`, `~/.local/share/applications`, and `~/.local/share/icons/hicolor` so it appears immediately in Omarchy's Walker launcher (`Super + Space`) and any XDG desktop menu — verifying `SHA256SUMS` automatically:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/crueber/audiliberate/main/scripts/install-desktop.sh | sh
+```
+
+To uninstall later without touching your database or audiobooks:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/crueber/audiliberate/main/scripts/install-desktop.sh | sh -s -- --uninstall
+```
+
+Or install a native package or portable binary from [Releases](https://github.com/crueber/audiliberate/releases/latest) (verified against `SHA256SUMS`):
+
+#### Desktop App (`audiliberate-desktop_*`)
+
+- **Arch / Omarchy (`x86_64`):** `sudo pacman -U audiliberate-desktop_<version>_linux_x86_64.pkg.tar.zst`
+- **Debian / Ubuntu (`amd64`):** `sudo apt install ./audiliberate-desktop_<version>_linux_amd64.deb`
+- **Fedora / RHEL (`x86_64`):** `sudo dnf install ./audiliberate-desktop_<version>_linux_x86_64.rpm`
+- **Portable Linux (`x86_64`):** `audiliberate-desktop_<version>_linux_amd64.AppImage` (`chmod +x` and run; supports 1-click **Update & Restart**), or extract `audiliberate-desktop_<version>_linux_amd64.tar.gz` and run `./install-desktop.sh --from-archive ...`
+- **macOS (Apple Silicon & Intel Universal):** `audiliberate-desktop_<version>_macos_universal.dmg` — drag `Audiliberate` into `Applications` (also `.zip`).
+- **Windows (`amd64`):** `audiliberate-desktop_<version>_windows_amd64_installer.exe` or portable `audiliberate-desktop_<version>_windows_amd64.zip`.
+
+#### Headless CLI / Server (`audiliberate_*`, without `-desktop`)
+
+- **Linux / macOS (`amd64` & `arm64`):** `audiliberate_<version>_<os>_<arch>.tar.gz`
+- **Windows (`amd64` & `arm64`):** `audiliberate_<version>_windows_<arch>.zip`
 
 ### The first launch
 
