@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.9] - 2026-12-22
+
+### Fixed
+- Removed the unnecessary `rm -rf` on Go's read-only temporary module cache in `.github/workflows/build.yml` and `.github/workflows/nightly.yml` so the `Go & frontend tests` and `nightly` jobs pass cleanly on ephemeral GitHub Actions runners.
+
 ## [1.0.8] - 2026-12-22
 
 ### Fixed
@@ -83,7 +88,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Initial headless CLI (`cmd/audiliberate`), PKCE login helper (`cmd/audiblelogin`), pure-Go Audible client, SQLite state store, and AAX/AAXC/multipart merge pipeline foundation.
 
-[Unreleased]: https://github.com/crueber/audiliberate/compare/v1.0.8...HEAD
+[Unreleased]: https://github.com/crueber/audiliberate/compare/v1.0.9...HEAD
+[1.0.9]: https://github.com/crueber/audiliberate/compare/v1.0.8...v1.0.9
 [1.0.8]: https://github.com/crueber/audiliberate/compare/v1.0.7...v1.0.8
 [1.0.7]: https://github.com/crueber/audiliberate/compare/v1.0.6...v1.0.7
 [1.0.6]: https://github.com/crueber/audiliberate/compare/v1.0.5...v1.0.6

@@ -47,7 +47,6 @@ jobs:
           CGO_ENABLED=0 GOCACHE=/tmp/wails-gocache GOMODCACHE=/tmp/wails-gomodcache GOBIN=/tmp/wails-bin \
             go install "github.com/wailsapp/wails/v3/cmd/wails3@${WAILS_VERSION}"
           (cd desktop && CGO_ENABLED=0 /tmp/wails-bin/wails3 generate bindings -ts -i -d frontend/bindings -f "-tags=purego,gtk3")
-          rm -rf /tmp/wails-gocache /tmp/wails-gomodcache /tmp/wails-bin
           (cd desktop/frontend && npm ci --ignore-scripts && npx tsc --noEmit && npm run build)
       - name: Format, vet, test, build, and repo checks
         run: |
