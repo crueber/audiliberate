@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.8] - 2026-12-22
+
+### Fixed
+- Generated Wails TypeScript bindings (`desktop/frontend/bindings`) using isolated temporary Go caches before frontend typechecking and builds in `.github/workflows/build.yml` and `.github/workflows/nightly.yml` so clean CI checkouts pass `tsc --noEmit` and `vite build` without bloating the `main` Go cache.
+
 ## [1.0.7] - 2026-12-22
 
 ### Changed
@@ -78,7 +83,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Initial headless CLI (`cmd/audiliberate`), PKCE login helper (`cmd/audiblelogin`), pure-Go Audible client, SQLite state store, and AAX/AAXC/multipart merge pipeline foundation.
 
-[Unreleased]: https://github.com/crueber/audiliberate/compare/v1.0.7...HEAD
+[Unreleased]: https://github.com/crueber/audiliberate/compare/v1.0.8...HEAD
+[1.0.8]: https://github.com/crueber/audiliberate/compare/v1.0.7...v1.0.8
 [1.0.7]: https://github.com/crueber/audiliberate/compare/v1.0.6...v1.0.7
 [1.0.6]: https://github.com/crueber/audiliberate/compare/v1.0.5...v1.0.6
 [1.0.5]: https://github.com/crueber/audiliberate/compare/v1.0.4...v1.0.5

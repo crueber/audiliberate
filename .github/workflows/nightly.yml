@@ -12,6 +12,9 @@ concurrency:
   group: nightly
   cancel-in-progress: false
 
+env:
+  WAILS_VERSION: "v3.1.0"
+
 jobs:
   slow:
     runs-on: ubuntu-latest
@@ -30,12 +33,15 @@ jobs:
           node-version: "22"
           cache: ${{ github.ref == 'refs/heads/main' && 'npm' || '' }}
           cache-dependency-path: desktop/frontend/package-lock.json
-      - name: Build frontend assets
-        working-directory: desktop/frontend
+      - name: Generate Wails bindings and build frontend
         run: |
-          npm ci --ignore-scripts
-          npx tsc --noEmit
-          npm run build
+          mkdir -p desktop/frontend/dist /tmp/wails-gocache /tmp/wails-gomodcache /tmp/wails-bin
+          printf '<!doctype html>\n' > desktop/frontend/dist/index.html
+          CGO_ENABLED=0 GOCACHE=/tmp/wails-gocache GOMODCACHE=/tmp/wails-gomodcache GOBIN=/tmp/wails-bin \
+            go install "github.com/wailsapp/wails/v3/cmd/wails3@${WAILS_VERSION}"
+          (cd desktop && CGO_ENABLED=0 /tmp/wails-bin/wails3 generate bindings -ts -i -d frontend/bindings -f "-tags=purego,gtk3")
+          rm -rf /tmp/wails-gocache /tmp/wails-gomodcache /tmp/wails-bin
+          (cd desktop/frontend && npm ci --ignore-scripts && npx tsc --noEmit && npm run build)
       - name: Run checks, slow race tests, and benchmarks
         run: |
           make check
