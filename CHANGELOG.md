@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.11] - 2026-12-26
+
+### Changed
+- Joined the desktop **Download** and **Convert** toolbar buttons into **1 Download & Convert** while keeping **2 Move** separate (`desktop/`), automatically resuming at Convert for already-downloaded books and surfacing clear download or conversion failure messages in the error banner, book row, and activity log.
+
 ## [1.0.10] - 2026-12-22
 
 ### Added
@@ -93,7 +98,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Initial headless CLI (`cmd/audiliberate`), PKCE login helper (`cmd/audiblelogin`), pure-Go Audible client, SQLite state store, and AAX/AAXC/multipart merge pipeline foundation.
 
-[Unreleased]: https://github.com/crueber/audiliberate/compare/v1.0.10...HEAD
+[Unreleased]: https://github.com/crueber/audiliberate/compare/v1.0.11...HEAD
+[1.0.11]: https://github.com/crueber/audiliberate/compare/v1.0.10...v1.0.11
 [1.0.10]: https://github.com/crueber/audiliberate/compare/v1.0.9...v1.0.10
 [1.0.9]: https://github.com/crueber/audiliberate/compare/v1.0.8...v1.0.9
 [1.0.8]: https://github.com/crueber/audiliberate/compare/v1.0.7...v1.0.8

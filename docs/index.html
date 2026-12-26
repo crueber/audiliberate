@@ -60,38 +60,38 @@
         </div>
 
         <div class="shot-switcher" role="tablist" aria-label="App screenshots">
-          <button class="tab-btn is-active" id="tab-library" type="button" aria-selected="true">Library &amp; 3-Step Flow</button>
+          <button class="tab-btn is-active" id="tab-library" type="button" aria-selected="true">Library &amp; Workflow</button>
           <button class="tab-btn" id="tab-settings" type="button" aria-selected="false">Settings &amp; Author/Book Naming</button>
         </div>
 
         <figure class="hero-shot" style="margin:0 auto;">
-          <img id="hero-img" src="assets/screenshot-library.png" width="1280" height="820" fetchpriority="high" alt="Audiliberate desktop app showing Recent 20 books selected for Download, Convert, and Move into Author/Book"/>
+          <img id="hero-img" src="assets/screenshot-library.png" width="1280" height="820" fetchpriority="high" alt="Audiliberate desktop app showing Recent 20 books selected for Download &amp; Convert and Move into Author/Book"/>
         </figure>
       </div>
     </section>
 
-    <!-- 3-Step Workflow -->
+    <!-- Workflow -->
     <section class="band" id="workflow">
       <div class="container">
         <div class="band-head">
-          <h2>Three intentional steps. Zero background surprises.</h2>
-          <p>Audiliberate surfaces the 20 most recently added books on your account (plus All Books search). Click books once to select them, then step across the toolbar.</p>
+          <h2>Select, Download &amp; Convert, then Move when ready.</h2>
+          <p>Audiliberate surfaces the 20 most recently added books on your account (plus All Books search). Select your picks, turn them into <span class="mono">.m4b</span> files in one click, and file finished books separately.</p>
         </div>
         <div class="grid-3">
           <article class="card">
             <div class="step-tag">1</div>
-            <h3>Download</h3>
-            <p>Authenticates directly with Audible via PKCE and streams encrypted AAXC/AAX files, voucher keys, and cover art into staging with live byte progress.</p>
+            <h3>Select Books</h3>
+            <p>Authenticates directly with Audible via PKCE, loads your Recent 20 or full library, and lets you select exact titles (or reset staged books anytime).</p>
           </article>
           <article class="card">
             <div class="step-tag">2</div>
-            <h3>Convert Losslessly</h3>
-            <p>Strips AES-128-CBC frame encryption in place and remuxes AAC samples untouched into one tagged, chaptered <span class="mono">.m4b</span> — even merging multipart books automatically.</p>
+            <h3>Download &amp; Convert</h3>
+            <p>Streams encrypted AAXC/AAX files, vouchers, and cover art with live progress, then decrypts and remuxes losslessly into tagged, chaptered <span class="mono">.m4b</span> files — surfacing any download or convert errors right away.</p>
           </article>
           <article class="card">
             <div class="step-tag">3</div>
             <h3>Move to Author/Book</h3>
-            <p>Verifies size and moves finished audiobooks into <span class="mono">&lt;destination&gt;/&lt;Author&gt;/&lt;Book&gt;/&lt;Book&gt;.m4b</span>, cleaning up staging files automatically.</p>
+            <p>Verifies size and moves finished audiobooks separately into <span class="mono">&lt;destination&gt;/&lt;Author&gt;/&lt;Book&gt;/&lt;Book&gt;.m4b</span>, cleaning up staging files automatically.</p>
           </article>
         </div>
       </div>
@@ -280,7 +280,7 @@ WAILS_EXP_USE_WAKE=1 wails3 build linux   # -&gt; .AppImage</pre>
         tabSet.setAttribute("aria-selected", String(!isLib));
         img.src = isLib ? "assets/screenshot-library.png" : "assets/screenshot-settings.png";
         img.alt = isLib
-          ? "Audiliberate desktop app showing Recent 20 books selected for Download, Convert, and Move into Author/Book"
+          ? "Audiliberate desktop app showing Recent 20 books selected for Download & Convert and Move into Author/Book"
           : "Audiliberate Settings view with naming preview, staging directory, and marketplace selection";
       }
       tabLib.addEventListener("click", function () { select("library"); });

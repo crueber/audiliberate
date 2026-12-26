@@ -16,7 +16,7 @@ A native desktop app and Go CLI that turns an Audible library into tagged, chapt
 - `internal/audible` login — external-browser PKCE device registration with the current device profile (`app 4.60` / `iOS 26.2` / 40-char serial). The desktop app runs this from its welcome screen.
 - `internal/store` — SQLite (`modernc.org/sqlite`, pure Go) for auth, books, parts, sync state, and reconciliation. The device key/tokens live here, not in `~/.audible`.
 - `internal/decrypt` + `internal/merge` + `internal/pipeline` + `cmd/audiliberate` — DB → license → download → decrypt → verify → merge (multipart) → move, plus independent `download`, `convert`, and `move` stages. Incremental sync pulls only new purchases; reconciliation links existing files.
-- `desktop/` — Wails v3.1.0 (`purego`) native app with a first-run welcome/sign-in screen, **Recent 20 / All Books** one-click selection, **Download → Convert → Move** staged workflow, destination picker, and Settings. No HTTP server, no ports. See [desktop/README.md](../desktop/README.md).
+- `desktop/` — Wails v3.1.0 (`purego`) native app with a first-run welcome/sign-in screen, **Recent 20 / All Books** one-click selection, **Download & Convert → Move** workflow, destination picker, and Settings. No HTTP server, no ports. See [desktop/README.md](../desktop/README.md).
 
 ---
 

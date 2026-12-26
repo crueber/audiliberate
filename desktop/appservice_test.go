@@ -1,7 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
 	"errors"
 	"fmt"
 	"os"
@@ -12,6 +15,8 @@ import (
 
 	"audiliberate/internal/audible"
 	"audiliberate/internal/store"
+
+	"github.com/Eyevinn/mp4ff/mp4"
 )
 
 func TestListBooksRecent20AndStagedFallback(t *testing.T) {
@@ -348,5 +353,300 @@ func TestResetBooksClearsStagingAndPreservesLibraryOutput(t *testing.T) {
 	}
 	if b.Status != store.StatusNew || b.OutputPath != "" {
 		t.Fatalf("expected book reset to new with cleared outputPath, got %+v", b)
+	}
+}
+
+func waitForStageDone(t *testing.T, svc *AppService, run func() error) StageSummary {
+	t.Helper()
+	ch := make(chan StageSummary, 1)
+	svc.onStageDone = func(sum StageSummary) {
+		ch <- sum
+	}
+	if err := run(); err != nil {
+		t.Fatalf("stage start failed: %v", err)
+	}
+	select {
+	case sum := <-ch:
+		return sum
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for stage:done")
+		return StageSummary{}
+	}
+}
+
+func buildTestEncryptedAAXC(t *testing.T, path string, key, iv []byte) {
+	t.Helper()
+
+	const audioTimescale = 44100
+	const samples = 10
+	const sampleSize = 32
+	const sampleDelta = 1024
+
+	audioDuration := uint64(samples * sampleDelta)
+	audioMS := audioDuration * 1000 / audioTimescale
+
+	audioStsd := mp4.NewStsdBox()
+	audioStsd.AddChild(mp4.CreateAudioSampleEntryBox("mp4a", 2, 16, audioTimescale, mp4.CreateEsdsBox([]byte{0x12, 0x10})))
+	sizes := make([]uint32, samples)
+	for i := range sizes {
+		sizes[i] = sampleSize
+	}
+	stsc := &mp4.StscBox{}
+	if err := stsc.AddEntry(1, samples, 1); err != nil {
+		t.Fatal(err)
+	}
+	co64 := &mp4.Co64Box{ChunkOffset: []uint64{0}}
+	stbl := mp4.NewStblBox()
+	stbl.AddChild(audioStsd)
+	stbl.AddChild(&mp4.SttsBox{SampleCount: []uint32{samples}, SampleTimeDelta: []uint32{sampleDelta}})
+	stbl.AddChild(stsc)
+	stbl.AddChild(&mp4.StszBox{SampleNumber: samples, SampleSize: sizes})
+	stbl.AddChild(co64)
+	minf := mp4.NewMinfBox()
+	minf.AddChild(&mp4.SmhdBox{})
+	minf.AddChild(&mp4.DinfBox{Dref: mp4.CreateDref()})
+	minf.AddChild(stbl)
+	mdia := mp4.NewMdiaBox()
+	mdia.AddChild(&mp4.MdhdBox{Version: 0, Timescale: audioTimescale, Duration: audioDuration})
+	mdia.AddChild(&mp4.HdlrBox{HandlerType: "soun", Name: "SoundHandler"})
+	mdia.AddChild(minf)
+	trak := mp4.NewTrakBox()
+	trak.AddChild(&mp4.TkhdBox{Version: 0, Flags: 3, TrackID: 1, Duration: audioMS, Volume: mp4.Fixed16(0x0100)})
+	trak.AddChild(mdia)
+
+	moov := mp4.NewMoovBox()
+	moov.AddChild(&mp4.MvhdBox{
+		Version:     0,
+		Timescale:   1000,
+		Duration:    audioMS,
+		NextTrackID: 2,
+		Rate:        mp4.Fixed32(0x00010000),
+		Volume:      mp4.Fixed16(0x0100),
+	})
+	moov.AddChild(trak)
+
+	ftyp := mp4.NewFtyp("aaxc", 0, []string{"aaxc", "mp42", "isom"})
+	mdat := &mp4.MdatBox{}
+	mdat.SetLazyDataSize(samples * sampleSize)
+	co64.ChunkOffset[0] = ftyp.Size() + moov.Size() + mdat.HeaderSize()
+
+	var buf bytes.Buffer
+	if err := ftyp.Encode(&buf); err != nil {
+		t.Fatal(err)
+	}
+	if err := moov.Encode(&buf); err != nil {
+		t.Fatal(err)
+	}
+	if err := mdat.Encode(&buf); err != nil {
+		t.Fatal(err)
+	}
+
+	plain := bytes.Repeat([]byte{0x42}, sampleSize)
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	enc := make([]byte, sampleSize)
+	for i := 0; i < samples; i++ {
+		cipher.NewCBCEncrypter(block, iv).CryptBlocks(enc, plain)
+		buf.Write(enc)
+	}
+
+	if err := os.WriteFile(path, buf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDownloadAndConvertBooksAuthGuard(t *testing.T) {
+	svc := newTestService(t)
+	if err := svc.db.UpsertBooks([]audible.LibraryItem{{
+		ASIN:                "B000NEW001",
+		Title:               "Needs Download",
+		Authors:             []audible.Name{{Name: "Test Author"}},
+		ContentDeliveryType: "SinglePartBook",
+		ContentType:         "Product",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+
+	err := svc.DownloadAndConvertBooks([]string{"B000NEW001"})
+	if err == nil || !strings.Contains(err.Error(), "sign in") {
+		t.Fatalf("DownloadAndConvertBooks err=%v, want sign in error", err)
+	}
+	if svc.IsRunning() {
+		t.Fatal("expected IsRunning=false after synchronous auth guard")
+	}
+}
+
+func TestDownloadAndConvertBooksDownloadFailureNotifiesUser(t *testing.T) {
+	svc := newTestService(t)
+	if err := svc.db.UpsertBooks([]audible.LibraryItem{{
+		ASIN:                "B000DLFAIL",
+		Title:               "Broken Download Book",
+		Authors:             []audible.Name{{Name: "Test Author"}},
+		ContentDeliveryType: "SinglePartBook",
+		ContentType:         "Product",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Point WorkDir at an existing regular file so p.Download fails deterministically
+	// offline during directory creation without hitting Audible's servers.
+	blockedWork := filepath.Join(t.TempDir(), "not-a-dir")
+	if err := os.WriteFile(blockedWork, []byte("file"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	svc.mu.Lock()
+	svc.auth = &audible.Auth{Domain: "com"}
+	svc.cfg.WorkDir = blockedWork
+	svc.mu.Unlock()
+
+	sum := waitForStageDone(t, svc, func() error {
+		return svc.DownloadAndConvertBooks([]string{"B000DLFAIL"})
+	})
+	if sum.Stage != "download_convert" || sum.Failed != 1 || sum.Done != 0 {
+		t.Fatalf("summary=%+v, want stage=download_convert failed=1 done=0", sum)
+	}
+	if !strings.Contains(sum.Error, "Download failed") || !strings.Contains(sum.Error, "Broken Download Book") {
+		t.Fatalf("sum.Error=%q, want Download failed mentioning book title", sum.Error)
+	}
+	if st := svc.State(); st.LastError != sum.Error {
+		t.Fatalf("State().LastError=%q, want %q", st.LastError, sum.Error)
+	}
+	b, err := svc.db.GetBook("B000DLFAIL")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.Status != store.StatusFailed || !strings.Contains(b.Error, "download failed:") {
+		t.Fatalf("book=%+v, want status=failed and 'download failed:' error", b)
+	}
+}
+
+func TestDownloadAndConvertBooksAlreadyDownloadedConvertFailureNotifiesUser(t *testing.T) {
+	svc := newTestService(t)
+	if err := svc.db.UpsertBooks([]audible.LibraryItem{{
+		ASIN:                "B000CVFAIL",
+		Title:               "Corrupt Audio Book",
+		Authors:             []audible.Name{{Name: "Test Author"}},
+		ContentDeliveryType: "SinglePartBook",
+		ContentType:         "Product",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	bookWork := filepath.Join(svc.cfg.WorkDir, "B000CVFAIL")
+	if err := os.MkdirAll(bookWork, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	badSrc := filepath.Join(bookWork, "B000CVFAIL.aaxc")
+	if err := os.WriteFile(badSrc, []byte("not-a-valid-mp4"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.db.UpdateBookDownloaded("B000CVFAIL", badSrc, "", "", "aaxc"); err != nil {
+		t.Fatal(err)
+	}
+
+	// auth is nil: already-downloaded book skips download and fails cleanly in convert.
+	sum := waitForStageDone(t, svc, func() error {
+		return svc.DownloadAndConvertBooks([]string{"B000CVFAIL"})
+	})
+	if sum.Stage != "download_convert" || sum.Failed != 1 || sum.Done != 0 {
+		t.Fatalf("summary=%+v, want stage=download_convert failed=1 done=0", sum)
+	}
+	if !strings.Contains(sum.Error, "Convert failed") || !strings.Contains(sum.Error, "Corrupt Audio Book") {
+		t.Fatalf("sum.Error=%q, want Convert failed mentioning book title", sum.Error)
+	}
+	if st := svc.State(); st.LastError != sum.Error {
+		t.Fatalf("State().LastError=%q, want %q", st.LastError, sum.Error)
+	}
+	b, err := svc.db.GetBook("B000CVFAIL")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.Status != store.StatusFailed || !strings.Contains(b.Error, "convert failed:") {
+		t.Fatalf("book=%+v, want status=failed with 'convert failed:' error", b)
+	}
+	if b.StagedSourcePath != badSrc {
+		t.Fatalf("StagedSourcePath=%q, want preserved %q", b.StagedSourcePath, badSrc)
+	}
+}
+
+func TestDownloadAndConvertBooksAlreadyDownloadedConvertsAndContinuesPastFailure(t *testing.T) {
+	svc := newTestService(t)
+	if err := svc.db.UpsertBooks([]audible.LibraryItem{
+		{
+			ASIN:                "B000CVFAIL2",
+			Title:               "Broken Convert Book",
+			Authors:             []audible.Name{{Name: "Alice Author"}},
+			ContentDeliveryType: "SinglePartBook",
+			ContentType:         "Product",
+		},
+		{
+			ASIN:                "B000GOOD01",
+			Title:               "Working Convert Book",
+			Authors:             []audible.Name{{Name: "Bob Author"}},
+			ContentDeliveryType: "SinglePartBook",
+			ContentType:         "Product",
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	badWork := filepath.Join(svc.cfg.WorkDir, "B000CVFAIL2")
+	if err := os.MkdirAll(badWork, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	badSrc := filepath.Join(badWork, "B000CVFAIL2.aaxc")
+	if err := os.WriteFile(badSrc, []byte("corrupt"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.db.UpdateBookDownloaded("B000CVFAIL2", badSrc, "", "", "aaxc"); err != nil {
+		t.Fatal(err)
+	}
+
+	goodWork := filepath.Join(svc.cfg.WorkDir, "B000GOOD01")
+	if err := os.MkdirAll(goodWork, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	key := []byte("0123456789abcdef")
+	iv := []byte("fedcba9876543210")
+	goodSrc := filepath.Join(goodWork, "B000GOOD01.aaxc")
+	buildTestEncryptedAAXC(t, goodSrc, key, iv)
+	voucherPath := goodSrc + ".voucher.json"
+	voucherJSON := `{"key":"30313233343536373839616263646566","iv":"66656463626139383736353433323130"}`
+	if err := os.WriteFile(voucherPath, []byte(voucherJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.db.UpdateBookDownloaded("B000GOOD01", goodSrc, voucherPath, "", "aaxc"); err != nil {
+		t.Fatal(err)
+	}
+
+	sum := waitForStageDone(t, svc, func() error {
+		return svc.DownloadAndConvertBooks([]string{"B000CVFAIL2", "B000GOOD01"})
+	})
+	if sum.Stage != "download_convert" || sum.Done != 1 || sum.Failed != 1 {
+		t.Fatalf("summary=%+v, want stage=download_convert done=1 failed=1", sum)
+	}
+	if !strings.Contains(sum.Error, "Convert failed") || !strings.Contains(sum.Error, "Broken Convert Book") {
+		t.Fatalf("sum.Error=%q, want Convert failed mentioning Broken Convert Book", sum.Error)
+	}
+
+	badBook, err := svc.db.GetBook("B000CVFAIL2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if badBook.Status != store.StatusFailed {
+		t.Fatalf("badBook.Status=%q, want failed", badBook.Status)
+	}
+
+	goodBook, err := svc.db.GetBook("B000GOOD01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if goodBook.Status != store.StatusConverted || goodBook.StagedM4BPath == "" {
+		t.Fatalf("goodBook=%+v, want status=converted with staged M4B", goodBook)
+	}
+	fi, err := os.Stat(goodBook.StagedM4BPath)
+	if err != nil || fi.Size() == 0 {
+		t.Fatalf("staged M4B missing or empty (%s): err=%v", goodBook.StagedM4BPath, err)
 	}
 }

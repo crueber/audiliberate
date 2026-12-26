@@ -105,6 +105,7 @@ type AppService struct {
 	openReleaseURLFn func(rawURL string) error
 	installUpdateFn  func(ctx context.Context, info UpdateInfo, onProgress func(UpdateProgress)) error
 	quitAppFn        func()
+	onStageDone      func(StageSummary)
 }
 
 func NewAppService(cfg Config) *AppService {
@@ -887,6 +888,13 @@ func (s *AppService) ConvertBooks(asins []string) error {
 	return s.startStage("convert", asins, "")
 }
 
+// DownloadAndConvertBooks downloads (if not already staged on disk) and converts
+// the selected books to staged .m4b files in a single stage run, reporting any
+// download or conversion failures cleanly to the user.
+func (s *AppService) DownloadAndConvertBooks(asins []string) error {
+	return s.startStage("download_convert", asins, "")
+}
+
 // MoveBooks runs Stage 3 (Move into destDir/<Author>/<Book>/<Book>.m4b) asynchronously.
 func (s *AppService) MoveBooks(asins []string, destDir string) error {
 	destDir = strings.TrimSpace(destDir)
@@ -953,7 +961,82 @@ func (s *AppService) ResetBooks(asins []string) (int, error) {
 	return resetCount, nil
 }
 
+func normalizeStageASINs(in []string) []string {
+	seen := make(map[string]struct{}, len(in))
+	out := make([]string, 0, len(in))
+	for _, a := range in {
+		a = strings.TrimSpace(a)
+		if a == "" {
+			continue
+		}
+		if _, ok := seen[a]; ok {
+			continue
+		}
+		seen[a] = struct{}{}
+		out = append(out, a)
+	}
+	return out
+}
+
+func needsDownloadForBook(row BookRow) bool {
+	if row.Status == store.StatusConverted || row.Status == store.StatusDone {
+		return false
+	}
+	if row.Status == store.StatusDownloaded && row.StagedSourcePath != "" {
+		return false
+	}
+	if row.Status == store.StatusFailed && row.StagedSourcePath != "" && fileExists(row.StagedSourcePath) {
+		return false
+	}
+	return true
+}
+
+func prefixFailure(prefix, msg string) string {
+	msg = strings.TrimSpace(msg)
+	if msg == "" {
+		return strings.TrimSuffix(prefix, ": ")
+	}
+	if strings.HasPrefix(strings.ToLower(msg), strings.ToLower(prefix)) {
+		return msg
+	}
+	return prefix + msg
+}
+
+func capitalizeLabel(s string) string {
+	if s == "" {
+		return "Operation"
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
+}
+
+func formatStageFailures(stage string, failed, dlFailed, cvFailed int, firstPhase, firstTitle, firstErr string) string {
+	if failed <= 0 {
+		return ""
+	}
+	phase := firstPhase
+	if phase == "" {
+		phase = stage
+	}
+	label := firstTitle
+	if label == "" {
+		label = "selected book"
+	}
+	detail := firstErr
+	if detail == "" {
+		detail = "unknown error"
+	}
+	if failed == 1 {
+		return fmt.Sprintf("%s failed for %q: %s", capitalizeLabel(phase), label, detail)
+	}
+	if stage == "download_convert" {
+		return fmt.Sprintf("%d books failed (%d download, %d convert) — e.g. %s failed for %q: %s",
+			failed, dlFailed, cvFailed, phase, label, detail)
+	}
+	return fmt.Sprintf("%d books failed during %s — e.g. %q: %s", failed, stage, label, detail)
+}
+
 func (s *AppService) startStage(stage string, asins []string, destDir string) error {
+	asins = normalizeStageASINs(asins)
 	if len(asins) == 0 {
 		return fmt.Errorf("select at least one book first")
 	}
@@ -966,7 +1049,17 @@ func (s *AppService) startStage(stage string, asins []string, destDir string) er
 		s.mu.Unlock()
 		return fmt.Errorf("database not open")
 	}
-	if stage == "download" && s.auth == nil {
+	anyNeedsDownload := stage == "download"
+	if stage == "download_convert" {
+		for _, asin := range asins {
+			b, gerr := s.db.GetBook(asin)
+			if gerr != nil || needsDownloadForBook(s.bookRowFromStore(b)) {
+				anyNeedsDownload = true
+				break
+			}
+		}
+	}
+	if (stage == "download" || (stage == "download_convert" && anyNeedsDownload)) && s.auth == nil {
 		s.mu.Unlock()
 		return fmt.Errorf("sign in to Audible before downloading")
 	}
@@ -1007,6 +1100,7 @@ func (s *AppService) startStage(stage string, asins []string, destDir string) er
 	emit("stage:start", map[string]any{"stage": stage, "total": len(asins)})
 
 	go func() {
+		localOnly := stage != "download" && !(stage == "download_convert" && anyNeedsDownload)
 		p, err := pipeline.New(pipeline.Config{
 			LibraryDir:  cfg.LibraryDir,
 			WorkDir:     cfg.WorkDir,
@@ -1016,7 +1110,7 @@ func (s *AppService) startStage(stage string, asins []string, destDir string) er
 			Naming:      cfg.Naming,
 			KeepSource:  cfg.KeepSource,
 			Overwrite:   stage == "move",
-			LocalOnly:   stage != "download",
+			LocalOnly:   localOnly,
 			Store:       db,
 			Auth:        auth,
 		})
@@ -1028,6 +1122,169 @@ func (s *AppService) startStage(stage string, asins []string, destDir string) er
 		p.Logf = func(format string, args ...any) { s.logf(format, args...) }
 
 		total := len(asins)
+		makeBookOpts := func(phase string, bookIdx, bookTotal int) pipeline.StageOptions {
+			return pipeline.StageOptions{
+				OnBookStart: func(i, n int, asin, title string) {
+					cur := i
+					tot := n
+					if bookIdx > 0 && bookTotal > 0 {
+						cur = bookIdx
+						tot = bookTotal
+					}
+					emit("stage:progress", map[string]any{
+						"stage":      phase,
+						"current":    cur,
+						"total":      tot,
+						"asin":       asin,
+						"title":      title,
+						"bytesDone":  0,
+						"bytesTotal": 0,
+					})
+				},
+				OnByteProgress: func(asin, title string, written, bytesTotal int64) {
+					cur := bookIdx
+					tot := bookTotal
+					if tot <= 0 {
+						tot = total
+					}
+					emit("stage:progress", map[string]any{
+						"stage":      phase,
+						"current":    cur,
+						"total":      tot,
+						"asin":       asin,
+						"title":      title,
+						"bytesDone":  written,
+						"bytesTotal": bytesTotal,
+					})
+				},
+				OnBookDone: func(i, n int, res pipeline.BookResult) {
+					if b, gerr := db.GetBook(res.ASIN); gerr == nil {
+						emit("stage:book", s.bookRowFromStore(b))
+					}
+				},
+				OnLog: func(msg string) {
+					s.logf("%s", msg)
+				},
+			}
+		}
+
+		sum := StageSummary{Stage: stage}
+		if stage == "download_convert" {
+			var dlFailed, cvFailed int
+			var firstPhase, firstTitle, firstErr string
+			recordFailure := func(phase, asin, title, msg string) {
+				if title == "" {
+					title = asin
+				}
+				if phase == "download" {
+					dlFailed++
+				} else {
+					cvFailed++
+				}
+				sum.Failed++
+				if firstErr == "" {
+					firstPhase = phase
+					firstTitle = title
+					firstErr = msg
+				}
+			}
+
+			for i, asin := range asins {
+				if ctx.Err() != nil {
+					sum.Error = ctx.Err().Error()
+					break
+				}
+				b, gerr := db.GetBook(asin)
+				if gerr != nil {
+					msg := gerr.Error()
+					s.logf("ERROR (download %s): %v", asin, gerr)
+					recordFailure("download", asin, asin, msg)
+					continue
+				}
+				row := s.bookRowFromStore(b)
+				title := b.Title
+				if title == "" {
+					title = asin
+				}
+				if row.Status == store.StatusConverted || row.Status == store.StatusDone {
+					sum.Skipped++
+					continue
+				}
+
+				if needsDownloadForBook(row) {
+					dlRes, dlErr := p.Download(ctx, []string{asin}, makeBookOpts("download", i+1, total))
+					if dlErr != nil {
+						if ctx.Err() != nil {
+							sum.Error = ctx.Err().Error()
+							s.logf("ERROR (download): %v", dlErr)
+							break
+						}
+						msg := dlErr.Error()
+						_ = db.UpdateBookFailed(asin, prefixFailure("download failed: ", msg))
+						if updated, uerr := db.GetBook(asin); uerr == nil {
+							emit("stage:book", s.bookRowFromStore(updated))
+						}
+						s.logf("ERROR (download %s): %s", asin, msg)
+						recordFailure("download", asin, title, msg)
+						continue
+					}
+					if len(dlRes) == 0 || dlRes[0].Status == pipeline.StatusFailed {
+						msg := "download failed"
+						if len(dlRes) > 0 && dlRes[0].Error != "" {
+							msg = dlRes[0].Error
+						}
+						_ = db.UpdateBookFailed(asin, prefixFailure("download failed: ", msg))
+						if updated, uerr := db.GetBook(asin); uerr == nil {
+							emit("stage:book", s.bookRowFromStore(updated))
+						}
+						s.logf("ERROR (download %s): %s", asin, msg)
+						recordFailure("download", asin, title, msg)
+						continue
+					}
+				}
+
+				if ctx.Err() != nil {
+					sum.Error = ctx.Err().Error()
+					break
+				}
+				cvRes, cvErr := p.Convert(ctx, []string{asin}, makeBookOpts("convert", i+1, total))
+				if cvErr != nil {
+					if ctx.Err() != nil {
+						sum.Error = ctx.Err().Error()
+						s.logf("ERROR (convert): %v", cvErr)
+						break
+					}
+					msg := cvErr.Error()
+					_ = db.UpdateBookFailed(asin, prefixFailure("convert failed: ", msg))
+					if updated, uerr := db.GetBook(asin); uerr == nil {
+						emit("stage:book", s.bookRowFromStore(updated))
+					}
+					s.logf("ERROR (convert %s): %s", asin, msg)
+					recordFailure("convert", asin, title, msg)
+					continue
+				}
+				if len(cvRes) == 0 || cvRes[0].Status == pipeline.StatusFailed {
+					msg := "convert failed"
+					if len(cvRes) > 0 && cvRes[0].Error != "" {
+						msg = cvRes[0].Error
+					}
+					_ = db.UpdateBookFailed(asin, prefixFailure("convert failed: ", msg))
+					if updated, uerr := db.GetBook(asin); uerr == nil {
+						emit("stage:book", s.bookRowFromStore(updated))
+					}
+					s.logf("ERROR (convert %s): %s", asin, msg)
+					recordFailure("convert", asin, title, msg)
+					continue
+				}
+				sum.Done++
+			}
+			if sum.Error == "" && sum.Failed > 0 {
+				sum.Error = formatStageFailures("download_convert", sum.Failed, dlFailed, cvFailed, firstPhase, firstTitle, firstErr)
+			}
+			s.finishStage(sum)
+			return
+		}
+
 		currentIdx := 0
 		opts := pipeline.StageOptions{
 			OnBookStart: func(i, n int, asin, title string) {
@@ -1073,11 +1330,11 @@ func (s *AppService) startStage(stage string, asins []string, destDir string) er
 			results, err = p.Move(ctx, asins, cfg.LibraryDir, opts)
 		}
 
-		sum := StageSummary{Stage: stage}
 		if err != nil {
 			sum.Error = err.Error()
 			s.logf("ERROR (%s): %v", stage, err)
 		}
+		var firstTitle, firstErr string
 		for _, r := range results {
 			switch r.Status {
 			case pipeline.StatusDone:
@@ -1086,7 +1343,17 @@ func (s *AppService) startStage(stage string, asins []string, destDir string) er
 				sum.Skipped++
 			case pipeline.StatusFailed:
 				sum.Failed++
+				if firstErr == "" {
+					firstTitle = r.Title
+					if firstTitle == "" {
+						firstTitle = r.ASIN
+					}
+					firstErr = r.Error
+				}
 			}
+		}
+		if sum.Error == "" && sum.Failed > 0 {
+			sum.Error = formatStageFailures(stage, sum.Failed, 0, 0, stage, firstTitle, firstErr)
 		}
 		s.finishStage(sum)
 	}()
@@ -1101,8 +1368,12 @@ func (s *AppService) finishStage(sum StageSummary) {
 	if sum.Error != "" {
 		s.lastErr = sum.Error
 	}
+	hook := s.onStageDone
 	s.mu.Unlock()
 	emit("stage:done", sum)
+	if hook != nil {
+		hook(sum)
+	}
 }
 
 // Stop cancels the current stage run.

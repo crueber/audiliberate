@@ -14,7 +14,7 @@
 </div>
 
 <p align="center">
-  <img src="docs/assets/screenshot-library.png" alt="Audiliberate Recent 20 books view showing the 1. Download → 2. Convert → 3. Move workflow"/>
+  <img src="docs/assets/screenshot-library.png" alt="Audiliberate Recent 20 books view showing the 1. Download &amp; Convert → 2. Move workflow"/>
 </p>
 
 ---
@@ -22,7 +22,7 @@
 ## Why Audiliberate?
 
 - **100% lossless M4B output:** Audible's `.aax` and `.aaxc` files already contain AAC audio wrapped in AES-128-CBC DRM. Audiliberate decrypts audio frames in place via Go's hardware-accelerated `crypto/aes` and remuxes them untouched with `mp4ff` — no re-encoding, zero quality loss, and conversions finish in seconds.
-- **Intentional 3-step control:** Displays the **last 20 books** added to your account (plus an **All Books** toggle and instant filter). Click books to select them, then press **1. Download**, **2. Convert**, and **3. Move**.
+- **Intentional 2-step control:** Displays the **last 20 books** added to your account (plus an **All Books** toggle and instant filter). Click books to select them, press **1. Download & Convert** (reporting any download or conversion errors clearly), then press **2. Move** when ready.
 - **One clean `.m4b` per book:** Multipart audiobooks automatically try Audible's whole-book AAXC first and seamlessly merge child AAX parts if needed — preserving chapters, cover art, series, narrators, and tags.
 - **Organized `Author/Book` folders:** Moves completed files to `<destination>/<Author>/<Book>/<Book>.m4b` (customizable in Settings with live preview).
 - **Zero third-party dependencies at runtime:** Owns its Audible PKCE login, RSA-signed API client, license downloader, decryptor, MP4 muxer, and SQLite state. Native OS webview window with zero open localhost ports.
@@ -34,9 +34,8 @@
 1. **Download & open** Audiliberate (macOS Universal `.dmg`, Linux `.AppImage`, or Windows installer).
 2. **Sign in once** from the welcome screen — an isolated in-app Amazon sign-in window completes Audible's PKCE login and stores device credentials locally in SQLite (`0600`). *(Have an existing `audible.json`? Use **Settings → Import audible.json**.)*
 3. **Click books to select**, then step across the toolbar:
-   - **1. Download** — pulls encrypted AAXC/AAX sources, voucher keys, and cover art into staging with live MB progress.
-   - **2. Convert** — decrypts & muxes into one tagged, chaptered `.m4b` per book (supports 64-bit duration boxes for 27+ hour epics).
-   - **3. Move** — verifies size, files books cleanly under `Author/Book`, and cleans up staging.
+   - **1. Download & Convert** — pulls encrypted AAXC/AAX sources, voucher keys, and cover art into staging with live MB progress, then immediately decrypts & muxes into one tagged, chaptered `.m4b` per book (supports 64-bit duration boxes for 27+ hour epics). If either phase fails for a book, the error banner, row badge, and Activity log let you know without blocking Move or the rest of the batch.
+   - **2. Move** — verifies size, files books cleanly under `Author/Book`, and cleans up staging.
 
 <p align="center">
   <img src="docs/assets/screenshot-settings.png" width="840" alt="Audiliberate Settings with live Author/Book naming preview and marketplace picker"/>

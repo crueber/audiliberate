@@ -277,6 +277,14 @@ function canConvert(b: BookRow): boolean {
     return b.status === "downloaded" || (b.status === "failed" && !!b.stagedSourcePath);
 }
 
+function canDownloadOrConvert(b: BookRow): boolean {
+    return canDownload(b) || canConvert(b);
+}
+
+function needsDownload(b: BookRow): boolean {
+    return !canConvert(b) && canDownload(b);
+}
+
 function canMove(b: BookRow): boolean {
     return b.status === "converted" || (b.status === "failed" && !!b.stagedM4BPath);
 }
@@ -299,18 +307,20 @@ function updateActionBar() {
     const busy = !!state?.running;
     const authOK = !!state?.authOk;
 
-    const dl = eligibleASINs(canDownload);
-    const cv = eligibleASINs(canConvert);
+    const byASIN = new Map(books.map((b) => [b.asin, b]));
+    const dc = eligibleASINs(canDownloadOrConvert);
     const mv = eligibleASINs(canMove);
     const rs = eligibleASINs(canReset);
+    const dcNeedsAuth = dc.some((asin) => {
+        const b = byASIN.get(asin);
+        return b ? needsDownload(b) : false;
+    });
 
     setText("selected-count", `${selected.size} selected`);
-    setText("count-download", String(dl.length));
-    setText("count-convert", String(cv.length));
+    setText("count-download-convert", String(dc.length));
     setText("count-move", String(mv.length));
 
-    ($<HTMLButtonElement>("btn-download")).disabled = busy || !authOK || dl.length === 0;
-    ($<HTMLButtonElement>("btn-convert")).disabled = busy || cv.length === 0;
+    ($<HTMLButtonElement>("btn-download-convert")).disabled = busy || dc.length === 0 || (dcNeedsAuth && !authOK);
     ($<HTMLButtonElement>("btn-move")).disabled = busy || mv.length === 0;
     ($<HTMLButtonElement>("select-all")).disabled = busy || books.length === 0;
     ($<HTMLButtonElement>("clear-selection")).disabled = busy || selected.size === 0;
@@ -885,22 +895,12 @@ async function boot() {
         renderBooks();
     });
 
-    $("btn-download").addEventListener("click", async () => {
+    $("btn-download-convert").addEventListener("click", async () => {
         showError("");
-        const asins = eligibleASINs(canDownload);
+        const asins = eligibleASINs(canDownloadOrConvert);
         if (!asins.length) return;
         try {
-            await AppService.DownloadBooks(asins);
-        } catch (err) {
-            showError(errorText(err));
-        }
-    });
-    $("btn-convert").addEventListener("click", async () => {
-        showError("");
-        const asins = eligibleASINs(canConvert);
-        if (!asins.length) return;
-        try {
-            await AppService.ConvertBooks(asins);
+            await AppService.DownloadAndConvertBooks(asins);
         } catch (err) {
             showError(errorText(err));
         }
@@ -1127,9 +1127,15 @@ async function boot() {
         switch (stage) {
             case "download": return "Downloading";
             case "convert": return "Converting";
+            case "download_convert": return "Downloading & converting";
             case "move": return "Moving";
             default: return stage ? stage[0].toUpperCase() + stage.slice(1) + "ing" : "Working";
         }
+    };
+
+    const stageDisplayName = (stage: string): string => {
+        if (stage === "download_convert") return "download & convert";
+        return stage || "stage";
     };
 
     // Live stage events
@@ -1182,8 +1188,10 @@ async function boot() {
         $("progress-bar").style.width = "100%";
         if (sum?.error) {
             showError(sum.error);
+        } else if ((sum?.failed || 0) > 0) {
+            showError(`${stageDisplayName(sum.stage)} failed for ${sum.failed} book(s). See failed rows or Activity log for details.`);
         }
-        logLine(`${sum?.stage || "stage"} complete: ${sum?.done || 0} done, ${sum?.skipped || 0} skipped, ${sum?.failed || 0} failed`);
+        logLine(`${stageDisplayName(sum?.stage)} complete: ${sum?.done || 0} done, ${sum?.skipped || 0} skipped, ${sum?.failed || 0} failed`);
         void refreshState();
         void loadBooks();
     });

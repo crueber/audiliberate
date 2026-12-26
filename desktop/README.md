@@ -1,8 +1,8 @@
 # Audiliberate desktop app
 
 The native Wails v3.1.0 (`purego`) shell: a first-run welcome/sign-in screen,
-the **Recent 20 / All Books** view with one-click selection and the 3-step
-**Download → Convert → Move** workflow, and **Settings**. No localhost server,
+the **Recent 20 / All Books** view with one-click selection, the 2-step
+**Download & Convert → Move** workflow, and **Settings**. No localhost server,
 no ports, no browser tab.
 
 ## Install on Linux / Omarchy (no AUR)
@@ -42,9 +42,8 @@ With no device in the database the whole window is the welcome screen:
 2. **Load my recent 20 books** pulls the newest additions into SQLite and opens
    the Books view.
 3. Click any book row to select/deselect it, then run:
-   - **1. Download** — downloads encrypted AAXC/AAX + voucher + cover to staging.
-   - **2. Convert** — decrypts (and merges multipart books) to a single `.m4b` in staging.
-   - **3. Move** — moves the `.m4b` into `<destination>/<Author>/<Book>/<Book>.m4b`.
+   - **1. Download & Convert** — downloads encrypted AAXC/AAX + voucher + cover to staging and decrypts (and merges multipart books) to a single `.m4b` in staging, reporting any download or convert errors clearly.
+   - **2. Move** — moves the `.m4b` into `<destination>/<Author>/<Book>/<Book>.m4b`.
 
 ## Defaults
 
@@ -59,7 +58,7 @@ With no device in the database the whole window is the welcome screen:
 ## Layout
 
 - `main.go` — Wails v3.1.0 window wiring
-- `appservice.go` — service bound to frontend (auth, sync, list, Download/Convert/Move, folder pickers)
+- `appservice.go` — service bound to frontend (auth, sync, list, Download & Convert / Move / Reset, folder pickers)
 - `config.go` — defaults, persistence, folder creation
 - `wails.yaml` — Wake pure-Go build & packaging manifest (DMG + AppImage + DEB)
 - `frontend/` — `index.html`, `src/main.ts`, `public/style.css`
